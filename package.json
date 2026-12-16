@@ -1,0 +1,11 @@
+{
+  "author": "A.R.J",
+  "description": "TaskForge for Android: complete offline task manager by A.R.J.",
+  "homepage": "https://github.com/ARJ-CODEX/taskforge",
+  "license": "SEE LICENSE IN LICENSE",
+  "name": "taskforge",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/ARJ-CODEX/taskforge.git" },
+  "scripts": { "test": "node --test \"tests/*.test.mjs\"" },
+  "version": "1.0.0"
+}

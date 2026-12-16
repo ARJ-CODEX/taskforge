@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<meta name="description" content="TaskForge for Android: a complete task manager by A.R.J with projects, board, agenda, recurrence, reminders and backup.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>TaskForge</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#quickInput">Skip to quick add</a>
+<div id="app">
+  <div id="scrim" hidden></div>
+  <aside id="drawer" aria-label="Projects and menu" aria-hidden="true">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true"><img src="icon-192.png" alt="" width="44" height="44"></span>
+      <span class="brand-text"><strong>Task<em>Forge</em></strong><small>FORGE · A.R.J</small></span>
+      <button id="drawerClose" class="icon-btn" type="button" aria-label="Close menu">✕</button>
+    </div>
+    <button id="newTaskBtn" class="primary-btn wide" type="button">+ New task</button>
+    <h2 class="drawer-h">Projects</h2>
+    <nav id="projectList" aria-label="Projects"></nav>
+    <button id="addProjectBtn" class="menu-btn" type="button">＋&ensp;New project</button>
+    <div class="drawer-foot">
+      <button id="archiveBtn" class="menu-btn" type="button">▣&ensp;Archive</button>
+      <button id="backupBtn" class="menu-btn" type="button">⇅&ensp;Backup &amp; restore</button>
+      <button id="guideBtn" class="menu-btn" type="button">?&ensp;User guide</button>
+      <button id="aboutBtn" class="menu-btn" type="button">◆&ensp;About &amp; Pro</button>
+      <label class="menu-check"><input id="motionToggle" type="checkbox"> Reduce motion</label>
+      <p class="foot-note">Android · Works fully offline<br>Your tasks stay on this phone</p>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header id="topbar">
+      <button id="menuBtn" class="icon-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="drawer">☰</button>
+      <div class="top-title">
+        <h1 id="viewTitle">Today</h1>
+        <p id="viewSub"></p>
+      </div>
+      <button id="searchToggle" class="icon-btn" type="button" aria-label="Search and filters" aria-expanded="false">⌕</button>
+    </header>
+
+    <section id="filterBar" hidden aria-label="Search and filters">
+      <label class="search-box"><span class="sr-only">Search tasks</span>
+        <input id="searchInput" type="search" lang="en" dir="ltr" placeholder="Search tasks, notes, subtasks" autocomplete="off">
+      </label>
+      <div class="filter-row">
+        <label>Due
+          <select id="dueFilter">
+            <option value="all">All dates</option><option value="today">Today</option>
+            <option value="overdue">Overdue</option><option value="upcoming">Upcoming</option>
+            <option value="none">No date</option>
+          </select></label>
+        <label>Priority
+          <select id="priFilter">
+            <option value="all">All</option><option value="urgent">Urgent</option>
+            <option value="high">High</option><option value="medium">Medium</option>
+            <option value="low">Low</option><option value="none">None</option>
+          </select></label>
+        <label>Sort
+          <select id="sortSelect">
+            <option value="smart">Smart</option><option value="due">Due date</option>
+            <option value="priority">Priority</option><option value="title">Title</option>
+            <option value="created">Newest</option>
+          </select></label>
+      </div>
+    </section>
+
+    <section id="view" aria-live="off"></section>
+
+    <form id="quickAdd" autocomplete="off">
+      <label class="sr-only" for="quickInput">Quick add a task</label>
+      <input id="quickInput" type="text" lang="en" dir="ltr" maxlength="300"
+        placeholder="Add task — try: Pay rent tomorrow 09:00 p1 #Home every month">
+      <button id="quickBtn" class="primary-btn" type="submit" aria-label="Add task">Add</button>
+    </form>
+
+    <nav id="bottomNav" aria-label="Views">
+      <button type="button" data-view="list" class="nav-btn active"><span aria-hidden="true">☰</span>List</button>
+      <button type="button" data-view="board" class="nav-btn"><span aria-hidden="true">▦</span>Board</button>
+      <button type="button" data-view="agenda" class="nav-btn"><span aria-hidden="true">▤</span>Agenda</button>
+      <button type="button" data-view="stats" class="nav-btn"><span aria-hidden="true">◔</span>Stats</button>
+    </nav>
+  </main>
+  <div id="sheetRoot"></div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</div>
+<input id="importFile" type="file" accept=".json,application/json" hidden>
+<script src="core.js"></script>
+<script src="guide.js"></script>
+<script src="app.js"></script>
+<script src="locale-en.js"></script>
+</body>
+</html>

@@ -1,0 +1,296 @@
+package com.arj.taskforge;
+
+import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebBackForwardList;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * TaskForge Android shell by A.R.J.
+ *
+ * Hardened shell (2026-12-16 lessons): predictive back, WebView lifecycle
+ * teardown, file-chooser callback closed exactly once, state-restore
+ * fallback, runtime-only assets. Fully offline: no INTERNET permission.
+ *
+ * Native reminder bridge: the page schedules task reminders here;
+ * AlarmManager (inexact, no exact-alarm permission) wakes
+ * ReminderReceiver, which posts a system notification even when the
+ * app is closed. Scheduling is re-synced from the page on every launch
+ * and save, so no native store can drift from the task list.
+ */
+public class MainActivity extends Activity {
+    static final String CHANNEL_ID = "taskforge-reminders";
+    private WebView web;
+    private ValueCallback<Uri[]> fileCb;
+    private OnBackInvokedCallback backCb;
+    private String pendingExport;
+    private boolean askedNotificationPermission;
+
+    private void closeFileCb(Uri[] value) {
+        if (fileCb != null) {
+            ValueCallback<Uri[]> cb = fileCb;
+            fileCb = null;
+            cb.onReceiveValue(value);
+        }
+    }
+
+    private void handleBack() {
+        if (web != null && web.canGoBack()) web.goBack();
+        else finish();
+    }
+
+    static void ensureChannel(Context ctx) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager nm =
+                    (NotificationManager) ctx.getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(
+                        CHANNEL_ID, "Task reminders",
+                        NotificationManager.IMPORTANCE_HIGH);
+                ch.setDescription("Reminders for tasks you scheduled in TaskForge");
+                nm.createNotificationChannel(ch);
+            }
+        }
+    }
+
+    static PendingIntent reminderIntent(Context ctx, String id, String title) {
+        Intent intent = new Intent(ctx, ReminderReceiver.class);
+        intent.setAction("com.arj.taskforge.REMINDER");
+        /* Identity includes the data URI, so two ids with the same
+           hashCode can never overwrite or cancel each other's alarm. */
+        intent.setData(Uri.parse("taskforge://reminder/" + Uri.encode(id)));
+        intent.putExtra("taskId", id);
+        intent.putExtra("title", title == null ? "Task reminder" : title);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getBroadcast(ctx, id.hashCode(), intent, flags);
+    }
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        ensureChannel(this);
+        web = new WebView(this);
+        web.setBackgroundColor(Color.rgb(11, 11, 15));
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        /* Assets under file:///android_asset/ stay reachable with file
+           access off; arbitrary file:// paths do not. Content access stays
+           on for the backup-import file picker. */
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(true);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
+        web.addJavascriptInterface(new NativeBridge(), "TaskForgeNative");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String u = r.getUrl().toString();
+                if (u.startsWith("file:///android_asset/")) return false;
+                /* Only web links leave the app. intent://, file://, data:
+                   and other schemes are blocked, never dispatched. */
+                if (u.startsWith("https://") || u.startsWith("http://")) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); }
+                    catch (Exception e) { /* no handler; stay in app */ }
+                }
+                return true;
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb,
+                                                       FileChooserParams p) {
+                closeFileCb(null);
+                fileCb = cb;
+                try {
+                    startActivityForResult(p.createIntent(), 42);
+                } catch (Exception e) {
+                    closeFileCb(null);
+                    return false;
+                }
+                return true;
+            }
+        });
+        setContentView(web);
+        if (Build.VERSION.SDK_INT >= 33) {
+            backCb = new OnBackInvokedCallback() {
+                @Override public void onBackInvoked() { handleBack(); }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCb);
+        }
+        WebBackForwardList restored = (b != null) ? web.restoreState(b) : null;
+        if (restored == null || web.getUrl() == null) {
+            web.loadUrl("file:///android_asset/index.html");
+        }
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == 42) {
+            closeFileCb(WebChromeClient.FileChooserParams.parseResult(res, data));
+        } else if (req == 43) {
+            boolean ok = false;
+            String content = pendingExport;
+            pendingExport = null;
+            if (res == RESULT_OK && data != null && data.getData() != null
+                    && content != null) {
+                try (OutputStream out =
+                        getContentResolver().openOutputStream(data.getData())) {
+                    if (out != null) {
+                        out.write(content.getBytes(StandardCharsets.UTF_8));
+                        ok = true;
+                    }
+                } catch (Exception e) { ok = false; }
+            }
+            if (web != null) {
+                web.evaluateJavascript(
+                        "window.TaskForgeExportResult && TaskForgeExportResult("
+                                + ok + ")", null);
+            }
+        }
+    }
+
+    @Override public boolean onKeyDown(int code, KeyEvent e) {
+        if (code == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT < 33) {
+            handleBack();
+            return true;
+        }
+        return super.onKeyDown(code, e);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        if (web != null) web.saveState(b);
+    }
+
+    @Override protected void onPause() {
+        if (web != null) web.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
+    }
+
+    @Override protected void onDestroy() {
+        closeFileCb(null);
+        pendingExport = null;
+        if (backCb != null && Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCb);
+            backCb = null;
+        }
+        if (web != null) {
+            ViewGroup parent = (ViewGroup) web.getParent();
+            if (parent != null) parent.removeView(web);
+            web.stopLoading();
+            web.removeJavascriptInterface("TaskForgeNative");
+            web.setWebChromeClient(null);
+            web.setWebViewClient(null);
+            web.clearHistory();
+            web.loadUrl("about:blank");
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
+
+    /* ---------------- Native reminder bridge ---------------- */
+
+    public class NativeBridge {
+        @JavascriptInterface
+        public void schedule(String id, long atMillis, String title) {
+            long now = System.currentTimeMillis();
+            /* Bound bridge inputs: sane id/title sizes and a reminder no
+               more than ~10 years out (re-synced on every launch anyway). */
+            if (id == null || id.isEmpty() || id.length() > 64
+                    || atMillis <= now
+                    || atMillis > now + 3660L * 24 * 3600 * 1000) return;
+            if (title != null && title.length() > 300)
+                title = title.substring(0, 300);
+            if (Build.VERSION.SDK_INT >= 33 && !askedNotificationPermission
+                    && checkSelfPermission(
+                            "android.permission.POST_NOTIFICATIONS")
+                            != PackageManager.PERMISSION_GRANTED) {
+                askedNotificationPermission = true;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        requestPermissions(new String[] {
+                                "android.permission.POST_NOTIFICATIONS" }, 7);
+                    }
+                });
+            }
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am == null) return;
+            PendingIntent pi = reminderIntent(MainActivity.this, id, title);
+            if (Build.VERSION.SDK_INT >= 23) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pi);
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, atMillis, pi);
+            }
+        }
+
+        @JavascriptInterface
+        public void cancel(String id) {
+            if (id == null || id.isEmpty() || id.length() > 64) return;
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am == null) return;
+            PendingIntent pi = reminderIntent(MainActivity.this, id, "");
+            am.cancel(pi);
+            pi.cancel();
+        }
+
+        /* Backup export through the system save picker. WebView cannot
+           download blob: URLs, so the page hands the JSON text here and
+           the user chooses where it goes (Storage Access Framework). */
+        @JavascriptInterface
+        public void exportBackup(String name, String content) {
+            if (content == null || content.length() > 25 * 1024 * 1024) return;
+            String safe = (name == null ? "taskforge-backup.json" : name)
+                    .replaceAll("[^A-Za-z0-9._-]", "_");
+            if (safe.isEmpty() || safe.startsWith(".")) safe = "taskforge-backup.json";
+            pendingExport = content;
+            final String fileName = safe;
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("application/json");
+                    intent.putExtra(Intent.EXTRA_TITLE, fileName);
+                    try {
+                        startActivityForResult(intent, 43);
+                    } catch (Exception e) {
+                        pendingExport = null;
+                        if (web != null) web.evaluateJavascript(
+                                "window.TaskForgeExportResult && "
+                                        + "TaskForgeExportResult(false)", null);
+                    }
+                }
+            });
+        }
+    }
+}
