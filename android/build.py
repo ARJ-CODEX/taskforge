@@ -15,7 +15,7 @@ JAR = NB / "toolchain/android-sdk/platforms/android-35/android.jar"
 JDK = NB / "toolchain/jdk21"
 SIGN = ROOT / "native-signing"
 EXPECTED = "9aa27638b892a5b50a9501d4039a158b54abbb75e5b633234c76dacfa7e9afdc"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PKG = "com.arj.taskforge"
 import os
 env = dict(os.environ, JAVA_HOME=str(JDK),
@@ -111,7 +111,7 @@ def main():
     pkg_info = re.search(
         r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'",
         badging).groups()
-    assert pkg_info == (PKG, "10000", VERSION), pkg_info
+    assert pkg_info == (PKG, "10001", VERSION), pkg_info
     final_dex = {c for c in dex_classes(dest)
                  if c.startswith("L" + PKG.replace(".", "/") + "/")}
     assert final_dex == expected, (final_dex, expected)
@@ -122,7 +122,7 @@ def main():
 
     notes = out_dir / "RELEASE_NOTES.md"
     notes.write_text(
-        "# TaskForge 1.0.0 for Android\n\n"
+        "# TaskForge 1.0.1 for Android\n\n"
         "A complete offline task manager by A.R.J (FORGE brand).\n\n"
         "- Tasks with projects, priorities, due dates/times in English (en-US), "
         "recurrence, subtasks, archive, and plain-English quick add.\n"
@@ -141,6 +141,8 @@ def main():
         "- Heavy-test hardened: capped rendering for very large lists, "
         "diff-synced reminders with no ghost alarms, focus-trapped "
         "sheets, inert closed drawer, 44 px touch targets.\n"
+        "- Back law: Back on the main screen asks Stay/Exit; unsaved edits ask "
+        "Discard/Keep editing instead of being lost silently.\n"
         "- Signed with the A.R.J Android release key. Android only.\n"
         "- Honest limits: reminders can be delayed by battery savers and "
         "do not survive a reboot until the app is opened again; "

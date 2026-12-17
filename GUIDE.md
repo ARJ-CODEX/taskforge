@@ -1,5 +1,7 @@
 # TaskForge User Guide
 
+**Current version:** 1.0.1 (2026-12-17) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.1`)
+
 By A.R.J. FORGE brand. Android only, fully offline.
 
 ## Start in one minute
@@ -101,3 +103,7 @@ TaskForge is a FORGE app by A.R.J (github.com/ARJ-CODEX). The free version is th
 No Pro checkout, sponsor page, or crypto payment is configured yet, so the app does not pretend one exists. When A.R.J publishes those details, they will appear here. No wallet address is shown because none has been published.
 
 Verified bug reporters may opt in to be credited by name and GitHub profile as development contributors. A.R.J remains the owner; no credit is added without consent and verification.
+
+## Back button
+
+Pressing Android Back on the main screen asks **Stay** or **Exit** before TaskForge closes. Inside the app, Back closes the open panel or returns to the previous screen immediately. The task editor and other sheets ask before discarding unsaved edits.

@@ -1,6 +1,8 @@
 package com.arj.taskforge;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.app.AlarmManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -57,9 +59,43 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean backPending;
+
+    /* Back law (2026-12-17): ask the page first. It shows Stay/Exit at
+       the root and Discard/Keep editing for a dirty form, and only
+       returns "back" for an ordinary internal history step. If the page
+       cannot answer, never exit silently: confirm natively. */
     private void handleBack() {
-        if (web != null && web.canGoBack()) web.goBack();
-        else finish();
+        if (web == null) { finish(); return; }
+        if (backPending) return;
+        backPending = true;
+        web.evaluateJavascript(
+            "window.__arjBack ? window.__arjBack() : null",
+            new ValueCallback<String>() {
+                @Override public void onReceiveValue(String value) {
+                    backPending = false;
+                    if (web == null) return;
+                    if ("\"handled\"".equals(value)) return;
+                    if (web.canGoBack()) { web.goBack(); return; }
+                    if ("\"back\"".equals(value)) {
+                        web.evaluateJavascript(
+                            "window.__arjRootExit && window.__arjRootExit()", null);
+                    } else {
+                        showExitDialog();
+                    }
+                }
+            });
+    }
+
+    private void showExitDialog() {
+        new AlertDialog.Builder(this)
+            .setTitle("Exit TaskForge?")
+            .setMessage("Exit TaskForge?")
+            .setNegativeButton("Stay", null)
+            .setPositiveButton("Exit", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) { finish(); }
+            })
+            .show();
     }
 
     static void ensureChannel(Context ctx) {
@@ -222,6 +258,12 @@ public class MainActivity extends Activity {
     /* ---------------- Native reminder bridge ---------------- */
 
     public class NativeBridge {
+        @JavascriptInterface
+        public void exitApp() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { finish(); }
+            });
+        }
         @JavascriptInterface
         public void schedule(String id, long atMillis, String title) {
             long now = System.currentTimeMillis();
