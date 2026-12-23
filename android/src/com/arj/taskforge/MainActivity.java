@@ -27,7 +27,12 @@ import android.webkit.WebViewClient;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+
 import java.io.OutputStream;
+import java.util.Map;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -40,8 +45,9 @@ import java.nio.charset.StandardCharsets;
  * Native reminder bridge: the page schedules task reminders here;
  * AlarmManager (inexact, no exact-alarm permission) wakes
  * ReminderReceiver, which posts a system notification even when the
- * app is closed. Scheduling is re-synced from the page on every launch
- * and save, so no native store can drift from the task list.
+ * app is closed. The scheduled set is also persisted natively so
+ * BootReceiver can re-arm alarms after a reboot (H5); the page still
+ * re-syncs on every launch and save, so the store cannot drift.
  */
 public class MainActivity extends Activity {
     static final String CHANNEL_ID = "taskforge-reminders";
@@ -50,6 +56,9 @@ public class MainActivity extends Activity {
     private OnBackInvokedCallback backCb;
     private String pendingExport;
     private boolean askedNotificationPermission;
+    private String pendingTaskId;
+    private boolean pageReady;
+    private int backGeneration;
 
     private void closeFileCb(Uri[] value) {
         if (fileCb != null) {
@@ -69,6 +78,13 @@ public class MainActivity extends Activity {
         if (web == null) { finish(); return; }
         if (backPending) return;
         backPending = true;
+        /* If the page never answers, do not wedge Back forever (L2). */
+        final int generation = ++backGeneration;
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() {
+                if (generation == backGeneration) backPending = false;
+            }
+        }, 2000);
         web.evaluateJavascript(
             "window.__arjBack ? window.__arjBack() : null",
             new ValueCallback<String>() {
@@ -125,9 +141,78 @@ public class MainActivity extends Activity {
         return PendingIntent.getBroadcast(ctx, id.hashCode(), intent, flags);
     }
 
+    static final String PREFS = "taskforge-reminders";
+
+    static void persistReminder(Context ctx, String id, long atMillis, String title) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(id, atMillis + "\n" + (title == null ? "" : title))
+                .apply();
+    }
+
+    static void removePersistedReminder(Context ctx, String id) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(id).apply();
+    }
+
+    /* Re-arm every persisted future reminder; drop elapsed entries.
+       Called by BootReceiver after BOOT_COMPLETED / package replace. */
+    static void reschedulePersistedReminders(Context ctx) {
+        ensureChannel(ctx);
+        AlarmManager am = (AlarmManager) ctx.getSystemService(ALARM_SERVICE);
+        if (am == null) return;
+        SharedPreferences prefs =
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        SharedPreferences.Editor editor = prefs.edit();
+        for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+            String id = entry.getKey();
+            String value = String.valueOf(entry.getValue());
+            int split = value.indexOf('\n');
+            long at = -1;
+            String title = "";
+            try {
+                at = Long.parseLong(split < 0 ? value : value.substring(0, split));
+                if (split >= 0) title = value.substring(split + 1);
+            } catch (NumberFormatException e) { at = -1; }
+            if (id == null || id.isEmpty() || id.length() > 64 || at <= now) {
+                editor.remove(id);
+                continue;
+            }
+            PendingIntent pi = reminderIntent(ctx, id, title);
+            if (Build.VERSION.SDK_INT >= 23) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, at, pi);
+            }
+        }
+        editor.apply();
+    }
+
+    /* Notification-tap navigation (H7): deliver the task id to the page
+       once it is ready; queue it across cold start / page reload. */
+    private void deliverPendingTask() {
+        if (!pageReady || web == null || pendingTaskId == null) return;
+        String id = pendingTaskId;
+        pendingTaskId = null;
+        if (!id.matches("[A-Za-z0-9_-]{1,64}")) return;
+        web.evaluateJavascript(
+                "window.__taskforgeOpenTask && window.__taskforgeOpenTask('"
+                        + id + "')", null);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getStringExtra("taskId") != null) {
+            pendingTaskId = intent.getStringExtra("taskId");
+            deliverPendingTask();
+        }
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         ensureChannel(this);
+        if (getIntent() != null) pendingTaskId = getIntent().getStringExtra("taskId");
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(11, 11, 15));
         WebSettings s = web.getSettings();
@@ -144,6 +229,10 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         web.addJavascriptInterface(new NativeBridge(), "TaskForgeNative");
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView v, String url) {
+                pageReady = true;
+                deliverPendingTask();
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
                 if (u.startsWith("file:///android_asset/")) return false;
@@ -264,14 +353,16 @@ public class MainActivity extends Activity {
                 @Override public void run() { finish(); }
             });
         }
+        /* Returns whether the alarm was really set, so the page only
+           caches confirmed reminders (M5). */
         @JavascriptInterface
-        public void schedule(String id, long atMillis, String title) {
+        public boolean schedule(String id, long atMillis, String title) {
             long now = System.currentTimeMillis();
             /* Bound bridge inputs: sane id/title sizes and a reminder no
                more than ~10 years out (re-synced on every launch anyway). */
             if (id == null || id.isEmpty() || id.length() > 64
                     || atMillis <= now
-                    || atMillis > now + 3660L * 24 * 3600 * 1000) return;
+                    || atMillis > now + 3660L * 24 * 3600 * 1000) return false;
             if (title != null && title.length() > 300)
                 title = title.substring(0, 300);
             if (Build.VERSION.SDK_INT >= 33 && !askedNotificationPermission
@@ -287,23 +378,37 @@ public class MainActivity extends Activity {
                 });
             }
             AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
-            if (am == null) return;
-            PendingIntent pi = reminderIntent(MainActivity.this, id, title);
-            if (Build.VERSION.SDK_INT >= 23) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pi);
-            } else {
-                am.set(AlarmManager.RTC_WAKEUP, atMillis, pi);
+            if (am == null) return false;
+            try {
+                PendingIntent pi = reminderIntent(MainActivity.this, id, title);
+                if (Build.VERSION.SDK_INT >= 23) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pi);
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, atMillis, pi);
+                }
+            } catch (Exception e) {
+                return false;
             }
+            persistReminder(MainActivity.this, id, atMillis, title);
+            return true;
         }
 
         @JavascriptInterface
-        public void cancel(String id) {
-            if (id == null || id.isEmpty() || id.length() > 64) return;
+        public boolean cancel(String id) {
+            if (id == null || id.isEmpty() || id.length() > 64) return false;
             AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
-            if (am == null) return;
-            PendingIntent pi = reminderIntent(MainActivity.this, id, "");
-            am.cancel(pi);
-            pi.cancel();
+            if (am != null) {
+                PendingIntent pi = reminderIntent(MainActivity.this, id, "");
+                am.cancel(pi);
+                pi.cancel();
+            }
+            /* Also dismiss an already-posted notification for this task,
+               so deleting/completing never leaves a ghost (M4). */
+            NotificationManager nm = (NotificationManager)
+                    getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(id, 1);
+            removePersistedReminder(MainActivity.this, id);
+            return true;
         }
 
         /* Backup export through the system save picker. WebView cannot
@@ -311,7 +416,19 @@ public class MainActivity extends Activity {
            the user chooses where it goes (Storage Access Framework). */
         @JavascriptInterface
         public void exportBackup(String name, String content) {
-            if (content == null || content.length() > 25 * 1024 * 1024) return;
+            /* Same 20 MB backup limit as import/export in the page (M14). */
+            if (content == null || content.length() > 20 * 1024 * 1024) {
+                /* Report the refusal: a silent return left the page
+                   waiting forever with no outcome at all. */
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (web != null) web.evaluateJavascript(
+                                "window.TaskForgeExportResult && "
+                                        + "TaskForgeExportResult(false)", null);
+                    }
+                });
+                return;
+            }
             String safe = (name == null ? "taskforge-backup.json" : name)
                     .replaceAll("[^A-Za-z0-9._-]", "_");
             if (safe.isEmpty() || safe.startsWith(".")) safe = "taskforge-backup.json";

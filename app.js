@@ -6,11 +6,46 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
+  var PRESERVED_KEY = KEY + ".preserved";
+  var CORRUPT_KEY = KEY + ".corrupt";
+  var PREIMPORT_KEY = KEY + ".preimport";
+  /* Boot never overwrites stored data. If sanitizing dropped or
+     shortened anything, or the stored JSON is unreadable, the original
+     text is preserved under a side key and can be restored or exported
+     from Backup & restore; the cleaned state is only written on the
+     next real change (C3). */
   function load() {
-    try {
-      var raw = localStorage.getItem(KEY);
-      if (raw) return Core.sanitizeState(JSON.parse(raw));
-    } catch (e) { /* corrupted storage falls back to a clean state */ }
+    var raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { /* unavailable */ }
+    if (raw) {
+      try {
+        var report = Core.emptyReport();
+        var loaded = Core.sanitizeState(JSON.parse(raw), report);
+        var dropped = report.tasksDropped + report.projectsDropped +
+          report.subtasksDropped + report.completionsDropped + report.truncated;
+        if (dropped > 0) {
+          try {
+            if (localStorage.getItem(PRESERVED_KEY) !== raw)
+              localStorage.setItem(PRESERVED_KEY, raw);
+          } catch (e) { /* preserve best-effort */ }
+          return { state: loaded, fresh: false,
+            notice: "Some saved items could not be loaded (" +
+              Core.reportSummary(report) + "). The original data is " +
+              "preserved in Backup & restore." };
+        }
+        return { state: loaded, fresh: false, notice: "" };
+      } catch (e) {
+        try {
+          if (!localStorage.getItem(CORRUPT_KEY))
+            localStorage.setItem(CORRUPT_KEY, raw);
+          if (localStorage.getItem(PRESERVED_KEY) !== raw)
+            localStorage.setItem(PRESERVED_KEY, raw);
+        } catch (err) { /* storage unavailable */ }
+        return { state: Core.defaultState(), fresh: false,
+          notice: "Saved data could not be read, so TaskForge started " +
+            "empty. The unreadable copy is preserved in Backup & restore." };
+      }
+    }
     var state = Core.defaultState();
     var today = Core.dateKey(new Date());
     state.projects.push({ id: "home", name: "Home", color: "red", archived: false });
@@ -27,9 +62,10 @@
       Core.sanitizeTask({ id: "welcome-3", title: "Water the plants",
         projectId: "home", priority: "low", due: today, recurrence: "daily", interval: 2 }, { home: 1 })
     ];
-    return state;
+    return { state: state, fresh: true, notice: "" };
   }
-  var state = load();
+  var boot = load();
+  var state = boot.state;
   var ui = { view: "list", projectId: "all", query: "", due: "all",
              priority: "all", sort: state.settings.sort || "smart", archive: false };
   var reminderTimer = null;
@@ -46,24 +82,100 @@
   var overlayHistory = false;
   var ignoreNextPop = false;
   var sheetOpen = false;
+  var confirmOpen = false;
+  var activeFormDirty = null; /* () => bool, set by the task editor (H4) */
+  var pendingExternalRaw = null; /* storage event queued behind a sheet (M8) */
+  /* CSS uses @media (min-width:900px); ask the same engine instead of
+     innerWidth so JS and CSS can never disagree at exactly 900px (M10). */
+  function isDesktop() {
+    return window.matchMedia
+      ? window.matchMedia("(min-width: 900px)").matches
+      : isDesktop();
+  }
   var drawerOpen = false;
   var lastFocus = null;
 
+  /* localStorage in Android WebView is finite (~5 MB). Refuse before
+     writing past a safe budget instead of failing mid-mutation with
+     a success toast on top (C2). */
+  var STORAGE_LIMIT = 4000000;
+  function showStorageBanner(msg) {
+    var el = $("#storageBanner");
+    if (!el) return;
+    $("#storageBannerText").textContent = msg;
+    el.hidden = false;
+  }
+  function hideStorageBanner() {
+    var el = $("#storageBanner");
+    if (el) el.hidden = true;
+  }
+  /* Returns true only when the state really reached storage. A
+     persistent banner (never overwritten by toasts) reports failure;
+     callers must not show success when this returns false. */
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); }
-    catch (e) { toast("Storage is full. Export a backup and remove old tasks."); }
+    var text;
+    try { text = JSON.stringify(state); } catch (e) { text = null; }
+    if (!text || text.length > STORAGE_LIMIT) {
+      showStorageBanner("Storage is full: your latest change was NOT saved. " +
+        "Export a backup and remove old tasks, then try again.");
+      return false;
+    }
+    try {
+      localStorage.setItem(KEY, text);
+    } catch (e) {
+      showStorageBanner("Storage is full: your latest change was NOT saved. " +
+        "Export a backup and remove old tasks, then try again.");
+      return false;
+    }
+    hideStorageBanner();
     syncReminders();
+    return true;
+  }
+  function snapshot() { return JSON.stringify(state); }
+  /* Save, or roll the in-memory state back to `prev` so memory and
+     storage never silently diverge. Success toast only on real save. */
+  function commit(prev, successMsg, actionLabel, actionFn) {
+    if (save()) {
+      if (successMsg) toast(successMsg, actionLabel, actionFn);
+      return true;
+    }
+    if (prev) {
+      state = JSON.parse(prev);
+      ui.sort = state.settings.sort || "smart";
+      var sel = $("#sortSelect"); if (sel) sel.value = ui.sort;
+      applyMotion();
+      syncReminders();
+      render();
+    }
+    return false;
   }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
-  function toast(msg) {
+  function toast(msg, actionLabel, actionFn) {
     var el = $("#toast");
-    el.textContent = msg; el.hidden = false;
+    el.textContent = "";
+    var span = document.createElement("span");
+    span.textContent = msg;
+    el.appendChild(span);
+    if (actionLabel && actionFn) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "toast-action";
+      btn.textContent = actionLabel;
+      btn.addEventListener("click", function () {
+        el.hidden = true;
+        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+        actionFn();
+      });
+      el.appendChild(btn);
+    }
+    el.hidden = false;
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.hidden = true; toastTimer = null; }, 3400);
+    toastTimer = setTimeout(function () { el.hidden = true; toastTimer = null; },
+      actionLabel ? 9000 : 3400);
   }
   function projectById(id) {
     return state.projects.filter(function (p) { return p.id === id; })[0] || state.projects[0];
@@ -89,18 +201,26 @@
       }
     });
     if (window.TaskForgeNative && window.TaskForgeNative.schedule) {
-      try {
-        Object.keys(scheduledReminders).forEach(function (id) {
-          if (!desired[id]) window.TaskForgeNative.cancel(id);
-        });
-        Object.keys(desired).forEach(function (id) {
-          if (scheduledReminders[id] !== desired[id]) {
-            var t = state.tasks.filter(function (x) { return x.id === id; })[0];
-            window.TaskForgeNative.schedule(id, Core.reminderAt(t), t.title);
-          }
-        });
-        scheduledReminders = desired;
-      } catch (e) { /* bridge unavailable; in-app reminder still works */ }
+      /* Cache only what the bridge confirms (schedule/cancel return
+         booleans); a failed call is retried on the next sync instead
+         of being remembered as done (M5). */
+      Object.keys(scheduledReminders).forEach(function (id) {
+        if (!desired[id]) {
+          try {
+            if (window.TaskForgeNative.cancel(id) === true)
+              delete scheduledReminders[id];
+          } catch (e) { /* keep cache; retry later */ }
+        }
+      });
+      Object.keys(desired).forEach(function (id) {
+        if (scheduledReminders[id] !== desired[id]) {
+          var t = state.tasks.filter(function (x) { return x.id === id; })[0];
+          try {
+            if (t && window.TaskForgeNative.schedule(id, Core.reminderAt(t), t.title) === true)
+              scheduledReminders[id] = desired[id];
+          } catch (e) { /* not cached; retry later */ }
+        }
+      });
     }
     if (next) {
       /* setTimeout overflows past ~24.8 days; the callback re-checks the
@@ -112,6 +232,16 @@
         toast("Reminder: " + next.task.title);
         syncReminders();
       }, delay);
+    }
+  }
+  /* Cancel alarm AND any already-posted notification for a task, even
+     when this session never scheduled it (M4 ghost notifications). */
+  function cancelNative(id) {
+    if (window.TaskForgeNative && window.TaskForgeNative.cancel) {
+      try {
+        if (window.TaskForgeNative.cancel(id) === true)
+          delete scheduledReminders[id];
+      } catch (e) { /* bridge unavailable */ }
     }
   }
   window.addEventListener("pagehide", function () {
@@ -334,7 +464,7 @@
   }
   function restoreFocus() {
     if (lastFocus && document.contains(lastFocus)) {
-      if (window.innerWidth < 900 && $("#drawer").contains(lastFocus))
+      if (!isDesktop() && $("#drawer").contains(lastFocus))
         $("#menuBtn").focus();
       else lastFocus.focus();
     }
@@ -358,49 +488,99 @@
   function closeSheet() {
     if (!sheetOpen) return;
     sheetOpen = false;
+    activeFormDirty = null;
     sheetToken++;
     $("#sheetRoot").innerHTML = "";
     restoreFocus();
     releaseOverlayHistory();
+    applyPendingExternal();
   }
   window.addEventListener("popstate", function () {
     if (ignoreNextPop) { ignoreNextPop = false; return; }
     overlayHistory = false;
+    if (confirmOpen) { closeConfirm(false); return; }
     if (sheetOpen) {
       sheetOpen = false;
+      activeFormDirty = null;
       sheetToken++;
       $("#sheetRoot").innerHTML = "";
       if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
       lastFocus = null;
+      applyPendingExternal();
     } else if (drawerOpen) {
       closeDrawerVisual();
     }
   });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") { closeSheet(); closeDrawer(); return; }
+    if (e.key === "Escape") {
+      if (confirmOpen) { closeConfirm(true); return; }
+      closeSheet(); closeDrawer(); return;
+    }
     if (e.key === "Tab" && sheetOpen) {
       /* Focus trap: aria-modal must be real, not decorative. */
-      var focusables = $$(".sheet button, .sheet input, .sheet select, " +
-        ".sheet textarea, .sheet [tabindex]").filter(function (el) {
+      var scope = confirmOpen ? ".confirm-card" : ".sheet";
+      var focusables = $$(scope + " button, " + scope + " input, " + scope +
+        " select, " + scope + " textarea, " + scope + " [tabindex]")
+        .filter(function (el) {
           return !el.disabled && el.offsetParent !== null;
         });
       if (!focusables.length) return;
       var firstEl = focusables[0], lastEl = focusables[focusables.length - 1];
       if (e.shiftKey && (document.activeElement === firstEl ||
-          !$(".sheet").contains(document.activeElement))) {
+          !$(scope).contains(document.activeElement))) {
         e.preventDefault(); lastEl.focus();
       } else if (!e.shiftKey && (document.activeElement === lastEl ||
-          !$(".sheet").contains(document.activeElement))) {
+          !$(scope).contains(document.activeElement))) {
         e.preventDefault(); firstEl.focus();
       }
     }
   });
 
-  function confirmSheet(title, body, confirmLabel, onConfirm) {
-    var sheet = openSheet(title, "<p>" + esc(body) + '</p><div class="sheet-actions">' +
-      '<button type="button" class="ghost-btn" data-close>Cancel</button>' +
-      '<button type="button" class="danger-btn" id="confirmYes">' + esc(confirmLabel) + "</button></div>");
-    $("#confirmYes", sheet).addEventListener("click", function () { closeSheet(); onConfirm(); });
+  /* Confirm is a nested overlay above the sheet: cancelling it returns
+     to the editor with every unsaved edit intact (H2). It never
+     replaces the sheet DOM. */
+  var confirmReturnFocus = null;
+  function closeConfirm(cancelled) {
+    if (!confirmOpen) return;
+    confirmOpen = false;
+    var root = $("#confirmRoot");
+    var onCancel = root._onCancel;
+    root._onCancel = null;
+    root.innerHTML = "";
+    if (confirmReturnFocus && document.contains(confirmReturnFocus))
+      confirmReturnFocus.focus();
+    confirmReturnFocus = null;
+    if (cancelled && onCancel) onCancel();
+    applyPendingExternal();
+  }
+  function confirmSheet(title, body, confirmLabel, onConfirm, opts) {
+    opts = opts || {};
+    confirmReturnFocus = document.activeElement;
+    confirmOpen = true;
+    var root = $("#confirmRoot");
+    root._onCancel = opts.onCancel || null;
+    root.innerHTML =
+      '<div class="confirm-scrim"></div>' +
+      '<section class="confirm-card" role="alertdialog" aria-modal="true" aria-label="' +
+      esc(title) + '"><h2>' + esc(title) + "</h2><p>" + esc(body) + "</p>" +
+      '<div class="sheet-actions">' +
+      '<button type="button" class="ghost-btn" id="confirmCancel">' +
+      esc(opts.cancelLabel || "Cancel") + "</button>" +
+      (opts.altLabel
+        ? '<button type="button" class="ghost-btn" id="confirmAlt">' +
+          esc(opts.altLabel) + "</button>" : "") +
+      '<button type="button" class="danger-btn" id="confirmYes">' +
+      esc(confirmLabel) + "</button></div></section>";
+    ensureOverlayHistory();
+    $("#confirmCancel", root).addEventListener("click", function () { closeConfirm(true); });
+    $(".confirm-scrim", root).addEventListener("click", function () { closeConfirm(true); });
+    if (opts.altLabel) $("#confirmAlt", root).addEventListener("click", function () {
+      closeConfirm(false); if (opts.onAlt) opts.onAlt();
+    });
+    $("#confirmYes", root).addEventListener("click", function () {
+      closeConfirm(false); onConfirm();
+    });
+    $("#confirmCancel", root).focus();
   }
 
   function taskEditor(task) {
@@ -453,6 +633,7 @@
       '<h3 class="gold-h">Subtasks</h3><div id="subList">' + subRows() + "</div>" +
       '<div class="field-row"><label class="field">New subtask<input id="fSub" maxlength="300" placeholder="Add a step"></label>' +
       '<div class="field"><span>&nbsp;</span><button type="button" class="ghost-btn" id="addSub">+ Add subtask</button></div></div>' +
+      '<p class="foot-note" id="dirtyNote" hidden>Unsaved changes</p>' +
       '<div class="sheet-actions"><button type="button" class="ghost-btn" data-close>Cancel</button>' +
       '<button type="button" class="primary-btn" id="saveTask">' + (isNew ? "Add task" : "Save task") + "</button></div>" +
       (isNew ? "" : '<div class="sheet-actions">' +
@@ -460,7 +641,31 @@
         '<button type="button" class="small-btn" id="archiveTask">' + (t.archived ? "Restore" : "Archive") + "</button>" +
         '<button type="button" class="danger-btn" id="deleteTask">Delete</button></div>'));
 
-    function refreshSubs() { $("#subList", sheet).innerHTML = subRows(); bindSubs(); }
+    /* Dirty tracking covers subtask add/toggle/delete too, which the
+       generic input tracker cannot see because rows are re-rendered
+       (H4). Back/close prompts consult activeFormDirty. */
+    function formSnapshot() {
+      return JSON.stringify([$("#fTitle", sheet).value, $("#fNotes", sheet).value,
+        $("#fProject", sheet).value, $("#fStatus", sheet).value,
+        $("#fPriority", sheet).value, $("#fReminder", sheet).value,
+        $("#fDue", sheet).value, $("#fTime", sheet).value,
+        $("#fRecurrence", sheet).value, $("#fInterval", sheet).value,
+        $("#fSub", sheet).value, subs]);
+    }
+    var initialForm = formSnapshot();
+    function formDirty() {
+      return document.contains(sheet) && formSnapshot() !== initialForm;
+    }
+    activeFormDirty = formDirty;
+    function refreshDirtyNote() {
+      var note = $("#dirtyNote", sheet);
+      if (note) note.hidden = !formDirty();
+    }
+    sheet.addEventListener("input", refreshDirtyNote);
+    sheet.addEventListener("change", refreshDirtyNote);
+    function refreshSubs() {
+      $("#subList", sheet).innerHTML = subRows(); bindSubs(); refreshDirtyNote();
+    }
     function bindSubs() {
       $$("[data-sub-done]", sheet).forEach(function (cb) {
         cb.addEventListener("change", function () {
@@ -481,12 +686,12 @@
       subs.push({ id: Core.uid("sub"), title: v, done: false });
       $("#fSub", sheet).value = ""; refreshSubs();
     });
-    $("#saveTask", sheet).addEventListener("click", function () {
+    function collect() {
       var title = $("#fTitle", sheet).value.trim();
-      if (!title) { toast("Give the task a title."); $("#fTitle", sheet).focus(); return; }
-      if (isNew && state.tasks.length >= Core.MAX_TASKS) {
-        toast("Task limit reached (" + Core.MAX_TASKS + "). Archive or delete old tasks first.");
-        return;
+      if (!title) { toast("Give the task a title."); $("#fTitle", sheet).focus(); return null; }
+      var reminderMin = parseInt($("#fReminder", sheet).value, 10);
+      if (reminderMin >= 0 && !$("#fDue", sheet).value) {
+        toast("Reminders need a due date."); return null;
       }
       var ids = Object.create(null);
       state.projects.forEach(function (p) { ids[p.id] = true; });
@@ -497,46 +702,88 @@
         due: $("#fDue", sheet).value, time: $("#fTime", sheet).value,
         recurrence: $("#fRecurrence", sheet).value,
         interval: parseInt(Core.normalizeDigits($("#fInterval", sheet).value), 10),
-        reminderMin: parseInt($("#fReminder", sheet).value, 10),
+        reminderMin: reminderMin,
         subtasks: subs, archived: t.archived,
         nextSpawnedFor: t.nextSpawnedFor || "",
+        spawnedFrom: t.spawnedFrom || "",
         createdAt: t.createdAt, completedAt: t.completedAt, order: t.order
       }, ids);
-      if (clean.reminderMin >= 0 && !clean.due) {
-        toast("Reminders need a due date."); return;
-      }
       /* Changing the recurrence rule re-arms next-occurrence spawning. */
       if (!isNew && (clean.due !== t.due || clean.recurrence !== t.recurrence ||
           clean.interval !== t.interval)) clean.nextSpawnedFor = "";
+      return clean;
+    }
+    $("#saveTask", sheet).addEventListener("click", function () {
+      if (isNew && state.tasks.length >= Core.MAX_TASKS) {
+        toast("Task limit reached (" + Core.MAX_TASKS + "). Archive or delete old tasks first.");
+        return;
+      }
+      var clean = collect();
+      if (!clean) return;
+      var prev = snapshot();
       var was = isNew ? "todo" : t.status;
       if (isNew) state.tasks.push(clean);
       else state.tasks = state.tasks.map(function (x) { return x.id === t.id ? clean : x; });
-      var statusChanged = clean.status !== was;
-      if (statusChanged) applyStatusChange(clean, was);
-      save(); closeSheet(); render();
-      if (!statusChanged) toast(isNew ? "Task added." : "Task saved.");
+      var msg = clean.status !== was
+        ? applyStatusChange(clean, was)
+        : (isNew ? "Task added." : "Task saved.");
+      /* On storage failure the editor stays open with edits intact and
+         state rolls back; no success toast (C2). */
+      if (commit(prev, msg)) { closeSheet(); render(); }
     });
     if (!isNew) {
+      /* Archive/duplicate must not silently discard editor edits (H3):
+         ask, with save-first as the primary choice. */
+      function withFormChoice(actionLabel, fn) {
+        if (!formDirty()) { fn(null); return; }
+        confirmSheet("Unsaved changes",
+          "This editor has unsaved changes. Save them first, or " +
+          actionLabel.toLowerCase() + " the last saved version?",
+          "Save and " + actionLabel.toLowerCase(),
+          function () { var clean = collect(); if (clean) fn(clean); },
+          { altLabel: actionLabel + " without saving",
+            onAlt: function () { fn(null); } });
+      }
+      function applyClean(clean) {
+        if (!clean) return t;
+        var was = t.status;
+        state.tasks = state.tasks.map(function (x) { return x.id === t.id ? clean : x; });
+        if (clean.status !== was) applyStatusChange(clean, was);
+        return clean;
+      }
       $("#dupTask", sheet).addEventListener("click", function () {
-        if (state.tasks.length >= Core.MAX_TASKS) {
-          toast("Task limit reached (" + Core.MAX_TASKS + ")."); return;
-        }
-        var copy = JSON.parse(JSON.stringify(t));
-        copy.id = Core.uid("task");
-        copy.title = Core.cleanText(t.title + " (copy)", 300);
-        copy.status = "todo"; copy.completedAt = 0; copy.nextSpawnedFor = "";
-        copy.subtasks = copy.subtasks.map(function (s) { s.id = Core.uid("sub"); return s; });
-        state.tasks.push(copy); save(); closeSheet(); render(); toast("Task duplicated.");
+        withFormChoice("Duplicate", function (clean) {
+          if (state.tasks.length >= Core.MAX_TASKS) {
+            toast("Task limit reached (" + Core.MAX_TASKS + ")."); return;
+          }
+          var prev = snapshot();
+          var base = applyClean(clean);
+          var copy = JSON.parse(JSON.stringify(base));
+          copy.id = Core.uid("task");
+          copy.title = Core.cleanText(base.title + " (copy)", 300);
+          copy.status = "todo"; copy.completedAt = 0; copy.nextSpawnedFor = "";
+          copy.spawnedFrom = "";
+          copy.subtasks = copy.subtasks.map(function (x) { x.id = Core.uid("sub"); return x; });
+          state.tasks.push(copy);
+          if (commit(prev, "Task duplicated.")) { closeSheet(); render(); }
+        });
       });
       $("#archiveTask", sheet).addEventListener("click", function () {
-        t.archived = !t.archived; save(); closeSheet(); render();
-        toast(t.archived ? "Task archived." : "Task restored.");
+        withFormChoice(t.archived ? "Restore" : "Archive", function (clean) {
+          var prev = snapshot();
+          var base = applyClean(clean);
+          base.archived = !t.archived;
+          var msg = base.archived ? "Task archived." : "Task restored.";
+          if (commit(prev, msg)) {
+            if (base.archived) cancelNative(base.id);
+            closeSheet(); render();
+          }
+        });
       });
       $("#deleteTask", sheet).addEventListener("click", function () {
-        confirmSheet("Delete task?", "“" + t.title + "” will be permanently deleted.",
+        confirmSheet("Delete task?", "\u201c" + t.title + "\u201d will be deleted.",
           "Delete", function () {
-            state.tasks = state.tasks.filter(function (x) { return x.id !== t.id; });
-            save(); render(); toast("Task deleted.");
+            if (deleteTaskWithUndo(t.id)) { closeSheet(); render(); }
           });
       });
     }
@@ -567,19 +814,29 @@
       if (state.projects.length >= Core.MAX_PROJECTS) {
         toast("Project limit reached (" + Core.MAX_PROJECTS + ")."); return;
       }
+      var prev = snapshot();
       var p = { id: Core.uid("proj"), name: name, color: $("#pColor", sheet).value, archived: false };
-      state.projects.push(p); ui.projectId = p.id; ui.archive = false;
-      save(); closeSheet(); closeDrawer(); render(); toast("Project created.");
+      state.projects.push(p);
+      if (commit(prev, "Project created.")) {
+        ui.projectId = p.id; ui.archive = false;
+        closeSheet(); closeDrawer(); render();
+      }
     });
     $$("[data-del-project]", sheet).forEach(function (btn) {
       btn.addEventListener("click", function () {
         var p = projectById(btn.dataset.delProject);
         confirmSheet("Delete project?", "“" + p.name + "” will be deleted. Its tasks move to Inbox.",
           "Delete project", function () {
+            var prev = snapshot();
+            var typedName = $("#pName", sheet).value;
             state.tasks.forEach(function (t) { if (t.projectId === p.id) t.projectId = "inbox"; });
             state.projects = state.projects.filter(function (x) { return x.id !== p.id; });
             if (ui.projectId === p.id) ui.projectId = "all";
-            save(); render(); toast("Project deleted; tasks moved to Inbox.");
+            if (commit(prev, "Project deleted; tasks moved to Inbox.")) {
+              render();
+              projectEditor();
+              $("#pName").value = typedName;
+            }
           });
       });
     });
@@ -602,56 +859,173 @@
       '<p>Source and releases: github.com/ARJ-CODEX</p>' +
       '<p class="foot-note">Copyright (c) A.R.J. All rights reserved. Proprietary A.R.J license.</p>');
   }
+  function storedCopy(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function exportText(text, name) {
+    Core.saveTextFile({ window: window, document: document, URL: URL,
+      Blob: Blob, setTimeout: setTimeout }, name, "application/json", text)
+    .then(function (r) {
+      if (r.ok) toast("Backup exported.");
+      else if (r.cancelled && r.unconfirmed)
+        toast("Export was cancelled or could not be confirmed, so nothing was marked saved.");
+      else if (r.cancelled) toast("Export cancelled or failed. Nothing was saved.");
+      else if (r.busy) toast("Finish the current save first.");
+      else if (r.reason === "no-native-save")
+        toast("Export is not available in this Android build, so nothing was saved. Update TaskForge and try again.");
+      else if (r.reason === "too-large")
+        toast("This backup is larger than the 20 MB limit, so nothing was saved. Remove old tasks first.");
+      else toast("Export failed, so nothing was saved. Please try again.");
+    });
+  }
   function backupSheet() {
+    var preserved = storedCopy(PRESERVED_KEY) || storedCopy(CORRUPT_KEY);
+    var preimport = storedCopy(PREIMPORT_KEY);
     var sheet = openSheet("Backup & restore",
       "<p>Export one JSON file with all projects, tasks, and streak history. " +
-      "Import replaces current data after confirmation and validates every field.</p>" +
+      "Import replaces current data after confirmation, keeps a safety copy " +
+      "of the data it replaces, and validates every field.</p>" +
       '<div class="sheet-actions"><button type="button" class="primary-btn" id="exportBtn">Export backup</button>' +
       '<button type="button" class="ghost-btn" id="importBtn">Import backup</button></div>' +
+      (preserved
+        ? '<h3 class="gold-h">Preserved original data</h3>' +
+          "<p>TaskForge could not load everything from your saved data, so the " +
+          "original copy was preserved instead of overwritten. Restore it, " +
+          "export it as a file, or discard it.</p>" +
+          '<div class="sheet-actions">' +
+          '<button type="button" class="ghost-btn" id="restorePreservedBtn">Restore preserved copy</button>' +
+          '<button type="button" class="ghost-btn" id="exportPreservedBtn">Export preserved copy</button>' +
+          '<button type="button" class="danger-btn" id="discardPreservedBtn">Discard preserved copy</button></div>'
+        : "") +
+      (preimport
+        ? '<h3 class="gold-h">Before last import</h3>' +
+          "<p>A safety copy of the data replaced by the last import is kept here.</p>" +
+          '<div class="sheet-actions">' +
+          '<button type="button" class="ghost-btn" id="restorePreimportBtn">Restore pre-import data</button></div>'
+        : "") +
       '<p class="foot-note">Backups contain your task text. Store them somewhere private.</p>');
     $("#exportBtn", sheet).addEventListener("click", function () {
-      var text = Core.makeBackup(state);
-      var name = "taskforge-backup-" + todayKey() + ".json";
-      /* Android WebView has no blob-download handling; the native bridge
-         opens the system save picker (Storage Access Framework) instead. */
-      if (window.TaskForgeNative && window.TaskForgeNative.exportBackup) {
-        try { window.TaskForgeNative.exportBackup(name, text); return; }
-        catch (e) { /* fall through to blob download */ }
-      }
-      var blob = new Blob([text], { type: "application/json" });
-      var a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
-      toast("Backup exported.");
+      exportText(Core.makeBackup(state), Core.exportFileName(new Date()));
     });
     $("#importBtn", sheet).addEventListener("click", function () { $("#importFile").click(); });
+    if (preserved) {
+      $("#exportPreservedBtn", sheet).addEventListener("click", function () {
+        exportText(preserved, Core.exportFileName(new Date()).replace(
+          "taskforge-backup-", "taskforge-preserved-"));
+      });
+      $("#discardPreservedBtn", sheet).addEventListener("click", function () {
+        confirmSheet("Discard preserved copy?",
+          "The preserved original data will be permanently deleted. " +
+          "Your current tasks are not affected.",
+          "Discard", function () {
+            try {
+              localStorage.removeItem(PRESERVED_KEY);
+              localStorage.removeItem(CORRUPT_KEY);
+            } catch (e) { /* ignore */ }
+            toast("Preserved copy discarded.");
+            backupSheet();
+          });
+      });
+      $("#restorePreservedBtn", sheet).addEventListener("click", function () {
+        var parsed;
+        try { parsed = JSON.parse(preserved); }
+        catch (e) {
+          toast("The preserved copy is unreadable JSON. Export it as a file instead.");
+          return;
+        }
+        var rawState = parsed && parsed.app === "TaskForge" && parsed.state
+          ? parsed.state : parsed;
+        var report = Core.emptyReport();
+        var restored = Core.sanitizeState(rawState, report);
+        var summary = Core.reportSummary(report);
+        confirmSheet("Restore preserved copy?",
+          "This replaces current data with " + restored.tasks.length +
+          " task(s) from the preserved copy." +
+          (summary ? " Still not loadable: " + summary + "." : ""),
+          "Restore", function () {
+            var prev = snapshot();
+            state = restored;
+            ui.projectId = "all"; ui.archive = false; ui.sort = state.settings.sort;
+            $("#sortSelect").value = ui.sort;
+            if (commit(prev, "Preserved copy restored." +
+                (summary ? " (" + summary + ")" : ""))) {
+              if (!summary) {
+                try {
+                  localStorage.removeItem(PRESERVED_KEY);
+                  localStorage.removeItem(CORRUPT_KEY);
+                } catch (e) { /* ignore */ }
+              }
+              closeSheet(); render();
+            }
+          });
+      });
+    }
+    if (preimport) {
+      $("#restorePreimportBtn", sheet).addEventListener("click", function () {
+        confirmSheet("Restore pre-import data?",
+          "This replaces current data with the safety copy kept before the last import.",
+          "Restore", function () { undoImport(preimport); });
+      });
+    }
   }
-  /* Called by the Android shell after the save picker finishes. */
-  window.TaskForgeExportResult = function (ok) {
-    toast(ok ? "Backup exported." : "Export cancelled or failed.");
-  };
+  /* Undo an import from its safety copy (H6). */
+  function undoImport(safetyText) {
+    var restored;
+    try { restored = Core.sanitizeState(JSON.parse(safetyText)); }
+    catch (e) { toast("The safety copy could not be read."); return false; }
+    var prev = snapshot();
+    state = restored;
+    ui.projectId = "all"; ui.archive = false; ui.sort = state.settings.sort;
+    $("#sortSelect").value = ui.sort;
+    if (commit(prev, "Import undone. Previous data restored.")) {
+      try { localStorage.removeItem(PREIMPORT_KEY); } catch (e) { /* ignore */ }
+      closeSheet(); render();
+      return true;
+    }
+    return false;
+  }
+  /* The Android shell reports the save-picker result through
+     window.TaskForgeExportResult, installed per-export by
+     Core.saveTextFile with an identity-checked settle. */
   $("#importFile").addEventListener("change", function (e) {
     var file = e.target.files[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > 20 * 1024 * 1024) {
+    if (file.size > Core.MAX_BACKUP) {
       toast("Backup file is too large (20 MB limit)."); return;
     }
     file.text().then(function (text) {
-      var imported;
-      try { imported = Core.parseBackup(text); }
+      var result;
+      try { result = Core.parseBackupWithReport(text); }
       catch (err) { toast(err.message); return; }
+      var imported = result.state;
+      var summary = Core.reportSummary(result.report);
       confirmSheet("Replace all data?",
         "Importing replaces current projects and tasks with " + imported.tasks.length +
-        " task(s) from the backup. This cannot be undone.",
+        " task(s) from the backup. A safety copy of your current data is kept " +
+        "so the import can be undone." +
+        (summary ? " Not everything in the file can be kept: " + summary + "." : ""),
         "Import and replace", function () {
+          var prev = snapshot();
+          var safetyKept = false;
+          try {
+            localStorage.setItem(PREIMPORT_KEY, prev);
+            safetyKept = true;
+          } catch (err) { /* undo stays available in-memory this session */ }
+          var removedIds = state.tasks.filter(function (t) {
+            return !imported.tasks.some(function (x) { return x.id === t.id; });
+          }).map(function (t) { return t.id; });
           state = imported;
           ui.projectId = "all"; ui.archive = false; ui.sort = state.settings.sort;
           $("#sortSelect").value = ui.sort;
-          applyMotion();
-          save(); render(); toast("Backup imported.");
+          var msg = "Backup imported." + (summary ? " (" + summary + ")" : "") +
+            (safetyKept ? "" : " Safety copy could not be stored; undo works until the app closes.");
+          if (commit(prev, msg, "Undo import", function () { undoImport(prev); })) {
+            removedIds.forEach(cancelNative);
+            closeSheet(); render();
+          } else if (safetyKept) {
+            try { localStorage.removeItem(PREIMPORT_KEY); } catch (err) { /* ignore */ }
+          }
         });
     }).catch(function () { toast("Could not read that file."); });
   });
@@ -669,23 +1043,22 @@
         var nextDue = Core.nextOccurrence(t.due, t.recurrence, t.interval);
         if (nextDue && t.nextSpawnedFor !== nextDue) {
           if (state.tasks.length >= Core.MAX_TASKS) {
-            toast("Done. Task limit reached, so the next occurrence was not created.");
-            return;
+            return "Done. Task limit reached, so the next occurrence was not created.";
           }
           var next = JSON.parse(JSON.stringify(t));
           next.id = Core.uid("task"); next.due = nextDue; next.status = "todo";
           next.completedAt = 0; next.createdAt = Date.now();
           next.nextSpawnedFor = "";
+          next.spawnedFrom = t.id;
           next.subtasks = next.subtasks.map(function (s) {
             return { id: Core.uid("sub"), title: s.title, done: false };
           });
           state.tasks.push(next);
           t.nextSpawnedFor = nextDue;
-          toast("Done. Next occurrence: " + Core.formatDue(next) + ".");
-          return;
+          return "Done. Next occurrence: " + Core.formatDue(next) + ".";
         }
       }
-      toast("Task completed. Well done.");
+      return "Task completed. Well done.";
     } else if (t.status !== "done" && was === "done") {
       /* Reopening undoes the completion record (streak/last-7 stay honest)
          but keeps nextSpawnedFor, so re-completing cannot duplicate the
@@ -697,13 +1070,50 @@
       }
       t.completedAt = 0;
     }
+    return "";
+  }
+  /* Delete with Undo (M2). Deleting a recurrence spawn re-arms its
+     parent so reopen + re-complete can spawn it again (M9); the
+     posted notification is cancelled too (M4). */
+  function deleteTaskWithUndo(id) {
+    var index = -1;
+    for (var i = 0; i < state.tasks.length; i++)
+      if (state.tasks[i].id === id) { index = i; break; }
+    if (index < 0) return false;
+    var removed = state.tasks[index];
+    var prev = snapshot();
+    state.tasks.splice(index, 1);
+    if (removed.spawnedFrom) {
+      state.tasks.forEach(function (t) {
+        if (t.id === removed.spawnedFrom && t.nextSpawnedFor === removed.due)
+          t.nextSpawnedFor = "";
+      });
+    }
+    var ok = commit(prev, "Task deleted.", "Undo", function () {
+      var beforeUndo = snapshot();
+      var at = Math.min(index, state.tasks.length);
+      state.tasks.splice(at, 0, removed);
+      if (removed.spawnedFrom) {
+        state.tasks.forEach(function (t) {
+          if (t.id === removed.spawnedFrom && !t.nextSpawnedFor)
+            t.nextSpawnedFor = removed.due;
+        });
+      }
+      if (commit(beforeUndo, "Task restored.")) render();
+    });
+    if (ok) cancelNative(id);
+    return ok;
   }
   function setStatus(t, status) {
     var was = t.status;
     if (was === status) return;
+    var prev = snapshot();
     t.status = status;
-    applyStatusChange(t, was);
-    save(); render();
+    var msg = applyStatusChange(t, was);
+    if (commit(prev, msg)) {
+      if (status === "done") cancelNative(t.id);
+      render();
+    }
   }
   $("#view").addEventListener("click", function (e) {
     var toggle = e.target.closest("[data-toggle]");
@@ -717,12 +1127,15 @@
     if (move) { var t2 = find(move.dataset.id);
       if (t2) setStatus(t2, move.dataset.move); return; }
     if (restore) { var t3 = find(restore.dataset.restore);
-      if (t3) { t3.archived = false; save(); render(); toast("Task restored."); } return; }
+      if (t3) {
+        var prev = snapshot();
+        t3.archived = false;
+        if (commit(prev, "Task restored.")) render();
+      } return; }
     if (del) { var t4 = find(del.dataset.delete);
-      if (t4) confirmSheet("Delete task?", "“" + t4.title + "” will be permanently deleted.",
+      if (t4) confirmSheet("Delete task?", "\u201c" + t4.title + "\u201d will be deleted.",
         "Delete", function () {
-          state.tasks = state.tasks.filter(function (x) { return x.id !== t4.id; });
-          save(); render(); toast("Task deleted.");
+          if (deleteTaskWithUndo(t4.id)) render();
         }); return; }
     if (edit) { var t5 = find(edit.dataset.edit); if (t5) taskEditor(t5); }
   });
@@ -730,7 +1143,7 @@
   /* ---------- Drawer / nav / filters / quick add ---------- */
   function syncDrawerA11y() {
     var drawer = $("#drawer");
-    var mobile = window.innerWidth < 900;
+    var mobile = !isDesktop();
     var hidden = mobile && !drawerOpen;
     drawer.setAttribute("aria-hidden", hidden ? "true" : "false");
     /* A closed off-canvas drawer must not be keyboard/screen-reader
@@ -741,7 +1154,7 @@
     drawerOpen = true;
     $("#drawer").classList.add("open");
     $("#menuBtn").setAttribute("aria-expanded", "true");
-    if (window.innerWidth < 900) {
+    if (!isDesktop()) {
       $("#scrim").hidden = false;
       ensureOverlayHistory();
     }
@@ -754,11 +1167,11 @@
     $("#menuBtn").setAttribute("aria-expanded", "false");
     $("#scrim").hidden = true;
     syncDrawerA11y();
-    if (hadFocus && window.innerWidth < 900) $("#menuBtn").focus();
+    if (hadFocus && !isDesktop()) $("#menuBtn").focus();
   }
   /* keepHistory: a sheet is about to open and reuses the overlay entry. */
   function closeDrawer(keepHistory) {
-    if (!drawerOpen && window.innerWidth >= 900) { syncDrawerA11y(); return; }
+    if (!drawerOpen && isDesktop()) { syncDrawerA11y(); return; }
     closeDrawerVisual();
     if (!keepHistory) releaseOverlayHistory();
   }
@@ -802,14 +1215,18 @@
   $("#dueFilter").addEventListener("change", function () { ui.due = this.value; render(); });
   $("#priFilter").addEventListener("change", function () { ui.priority = this.value; render(); });
   $("#sortSelect").addEventListener("change", function () {
-    ui.sort = this.value; state.settings.sort = ui.sort; save(); render();
+    var prev = snapshot();
+    ui.sort = this.value; state.settings.sort = ui.sort;
+    if (commit(prev, "")) render();
   });
   function applyMotion() {
     document.documentElement.classList.toggle("reduced-motion", !!state.settings.reducedMotion);
     $("#motionToggle").checked = !!state.settings.reducedMotion;
   }
   $("#motionToggle").addEventListener("change", function () {
-    state.settings.reducedMotion = this.checked; applyMotion(); save();
+    var prev = snapshot();
+    state.settings.reducedMotion = this.checked; applyMotion();
+    commit(prev, "");
   });
   $("#quickAdd").addEventListener("submit", function (e) {
     e.preventDefault();
@@ -820,6 +1237,7 @@
       toast("Task limit reached (" + Core.MAX_TASKS + "). Archive or delete old tasks first.");
       return;
     }
+    var prev = snapshot();
     var projectId = ui.projectId !== "all" ? ui.projectId : "inbox";
     var projectCapped = false;
     if (parsed.projectName) {
@@ -842,10 +1260,11 @@
       projectId: projectId, priority: parsed.priority, due: parsed.due,
       time: parsed.time, recurrence: parsed.recurrence, interval: parsed.interval,
       reminderMin: parsed.due && parsed.time ? 0 : -1 }, ids));
-    input.value = "";
-    save(); render();
-    toast(projectCapped
-      ? "Project limit reached; task added to Inbox." : "Task added.");
+    if (commit(prev, projectCapped
+        ? "Project limit reached; task added to Inbox." : "Task added.")) {
+      input.value = "";
+      render();
+    }
   });
   document.addEventListener("click", function (e) {
     if (e.target.closest("[data-close]")) closeSheet();
@@ -854,8 +1273,54 @@
   $("#sortSelect").value = ui.sort;
   applyMotion();
   syncDrawerA11y();
-  save();
+  /* No unconditional boot save: stored data is only written on a real
+     change, or once when seeding a fresh install (C3). Reminders are
+     still re-synced from the loaded state on every launch. */
+  if (boot.fresh) save(); else syncReminders();
   render();
+  if (boot.notice) toast(boot.notice);
+  var bannerBtn = $("#storageBannerExport");
+  if (bannerBtn) bannerBtn.addEventListener("click", function () { backupSheet(); });
+
+  /* Another tab/window changed the data (M8): reload it instead of
+     overwriting it on the next save. Queued behind an open sheet so
+     an editor is never clobbered mid-edit. */
+  function applyPendingExternal() {
+    if (pendingExternalRaw === null || sheetOpen || confirmOpen) return;
+    var raw = pendingExternalRaw;
+    pendingExternalRaw = null;
+    try {
+      state = raw ? Core.sanitizeState(JSON.parse(raw)) : Core.defaultState();
+    } catch (e) {
+      toast("Data changed in another window but could not be read.");
+      return;
+    }
+    ui.projectId = "all"; ui.archive = false; ui.sort = state.settings.sort;
+    $("#sortSelect").value = ui.sort;
+    applyMotion();
+    syncReminders();
+    render();
+    toast("Updated from another window.");
+  }
+  window.addEventListener("storage", function (e) {
+    if (e.key !== KEY) return;
+    pendingExternalRaw = e.newValue;
+    if (sheetOpen || confirmOpen)
+      toast("Data changed in another window. It will load when this panel closes.");
+    else applyPendingExternal();
+  });
+
+  /* Notification tap navigation (H7): the native shell calls this
+     with the reminder's task id, on cold start and via onNewIntent. */
+  window.__taskforgeOpenTask = function (id) {
+    var task = state.tasks.filter(function (t) { return t.id === id; })[0];
+    if (!task) { toast("That task no longer exists."); return; }
+    if (sheetOpen || confirmOpen) { toast("Reminder: " + task.title); return; }
+    ui.archive = !!task.archived;
+    ui.view = "list";
+    render();
+    taskEditor(task);
+  };
 
   /* ---- Back law (2026-12-17) ----
      Root Back asks Stay/Exit; internal Back is immediate unless a form
@@ -867,8 +1332,12 @@
   (function () {
     var CFG = { app: "TaskForge",
       layerSel: "#sheetRoot .sheet",
-      layerOpen: function () { return sheetOpen || drawerOpen; },
-      closeLayer: function () { if (sheetOpen) closeSheet(); else closeDrawer(); },
+      layerOpen: function () { return confirmOpen || sheetOpen || drawerOpen; },
+      closeLayer: function () {
+        if (confirmOpen) closeConfirm(true);
+        else if (sheetOpen) closeSheet();
+        else closeDrawer();
+      },
       nonRoot: function () { return ui.view !== "list" || ui.projectId !== "all" || ui.archive; },
       goRoot: function () { ui.view = "list"; ui.projectId = "all"; ui.archive = false; render(); } };
     var initial = new WeakMap(), dirty = new Set(), dialog = null;
@@ -894,6 +1363,9 @@
     }
     document.addEventListener("input", track, true);
     document.addEventListener("change", track, true);
+    function formDirty() {
+      return !!(activeFormDirty && activeFormDirty());
+    }
     function dirtyEls() {
       var out = [];
       dirty.forEach(function (el) {
@@ -955,6 +1427,7 @@
         "This form has unsaved changes. Discard them and go back, or keep editing?",
         "Keep editing", "Discard", function () {
           dirtyEls().forEach(function (el) { dirty.delete(el); });
+          activeFormDirty = null;
           CFG.closeLayer();
         });
       return "handled";
@@ -962,8 +1435,11 @@
     window.__arjRootExit = rootExit;
     window.__arjBack = function () {
       if (dialog) { closeDialog(); return "handled"; }
+      /* Back on a nested confirm cancels the confirm and returns to
+         the editor untouched, dirty or not (H2). */
+      if (confirmOpen) { closeConfirm(true); return "handled"; }
       var layerDirty = dirtyEls().filter(inLayer);
-      if (CFG.layerOpen() && layerDirty.length) return discardPrompt();
+      if (CFG.layerOpen() && (layerDirty.length || formDirty())) return discardPrompt();
       if (CFG.layerOpen()) {
         if (CFG.viaHistory && CFG.viaHistory()) return "back";
         CFG.closeLayer(); return "handled";
@@ -978,15 +1454,19 @@
        a dirty form must not silently discard it either. */
     document.addEventListener("click", function (e) {
       if (dialog || !CFG.layerOpen()) return;
+      if (confirmOpen) return;
       var t = e.target.closest("[data-close],[data-close-sheet],#sheetClose,#modalClose,.sheet-scrim,#modalScrim,#sheetScrim,[aria-label='Close'],[aria-label='Close dialog']");
-      if (t && dirtyEls().filter(inLayer).length) {
+      if (t && (dirtyEls().filter(inLayer).length || formDirty())) {
         e.preventDefault(); e.stopPropagation(); discardPrompt();
       }
     }, true);
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape") return;
       if (dialog) { e.preventDefault(); e.stopPropagation(); closeDialog(); return; }
-      if (CFG.layerOpen() && dirtyEls().filter(inLayer).length) {
+      if (confirmOpen) {
+        e.preventDefault(); e.stopPropagation(); closeConfirm(true); return;
+      }
+      if (CFG.layerOpen() && (dirtyEls().filter(inLayer).length || formDirty())) {
         e.preventDefault(); e.stopPropagation(); discardPrompt();
       }
     }, true);

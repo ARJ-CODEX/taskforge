@@ -34,8 +34,8 @@ try {
   await page.addInitScript(() => {
     window.__native = [];
     window.TaskForgeNative = {
-      schedule: (id, at, title) => window.__native.push(["schedule", id, at, title]),
-      cancel: (id) => window.__native.push(["cancel", id]),
+      schedule: (id, at, title) => { window.__native.push(["schedule", id, at, title]); return true; },
+      cancel: (id) => { window.__native.push(["cancel", id]); return true; },
       exportBackup: (name, text) => window.__native.push(["export", name, text.length])
     };
   });
@@ -145,13 +145,25 @@ try {
     assert.ok(await page.evaluate(() =>
       !!document.activeElement.closest(".sheet")), "focus escaped sheet");
   }
-  /* Editor -> delete confirm -> cancel leaves no dead history entry:
-     one Back afterwards must close... nothing (sheet already closed)
-     and stay on the page; drawer Back closes the drawer. */
+  /* Editor -> delete confirm is a nested overlay: cancelling it
+     returns to the editor with edits intact (H2). Closing the editor
+     then leaves no dead history entry; drawer Back closes the drawer. */
+  await page.fill("#fTitle", "Edited but not saved");
   await page.click("#deleteTask"); await page.waitForTimeout(250);
-  assert.match(await page.textContent(".sheet h2"), /Delete task/);
-  await page.click(".sheet .ghost-btn"); await page.waitForTimeout(350);
-  assert.equal(await page.$(".sheet"), null, "confirm cancelled");
+  assert.match(await page.textContent(".confirm-card h2"), /Delete task/);
+  await page.click("#confirmCancel"); await page.waitForTimeout(350);
+  assert.equal(await page.$(".confirm-card"), null, "confirm cancelled");
+  assert.equal(await page.inputValue("#fTitle"), "Edited but not saved",
+    "editor edits survive confirm cancel");
+  await page.click(".sheet [data-close]"); await page.waitForTimeout(250);
+  /* Dirty editor asks Discard/Keep editing instead of closing. */
+  assert.match(await page.textContent("body"), /Discard unsaved changes/);
+  await page.evaluate(() => {
+    [...document.querySelectorAll("button")]
+      .find((b) => b.textContent === "Discard").click();
+  });
+  await page.waitForTimeout(350);
+  assert.equal(await page.$(".sheet"), null, "editor discarded and closed");
   await page.click("#menuBtn"); await page.waitForTimeout(400);
   assert.ok(await page.evaluate(() =>
     document.querySelector("#drawer").classList.contains("open")));
@@ -194,8 +206,8 @@ try {
   await page.setInputFiles("#importFile", {
     name: "backup.json", mimeType: "application/json",
     buffer: Buffer.from(hostile) });
-  await page.waitForSelector(".sheet"); await page.waitForTimeout(250);
-  assert.match(await page.textContent(".sheet"), /Replace all data/);
+  await page.waitForSelector(".confirm-card"); await page.waitForTimeout(250);
+  assert.match(await page.textContent(".confirm-card"), /Replace all data/);
   await page.click("#confirmYes"); await page.waitForTimeout(400);
   state = await stored(page);
   assert.equal(state.tasks.length, 2, "duplicate id dropped on import");

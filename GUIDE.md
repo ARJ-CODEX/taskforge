@@ -1,6 +1,6 @@
 # TaskForge User Guide
 
-**Current version:** 1.0.1 (2026-12-17) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.1`)
+**Current version:** 1.0.1 (2026-12-23) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.1`)
 
 By A.R.J. FORGE brand. Android only, fully offline.
 
@@ -58,7 +58,7 @@ In the editor, choose a reminder: at the due time, or 5, 10, 15, 30, or 60 minut
 
 On Android, TaskForge schedules a real system notification through its native bridge, so reminders can arrive while the app is closed. Android may ask for notification permission the first time; allow it for reminders to appear.
 
-Honest limits: Android battery savers can delay notifications, and reminders use inexact scheduling to avoid special exact-alarm permission, so a reminder can arrive a few minutes late. If notifications are blocked, TaskForge still shows due and overdue tasks when you open it.
+Reminders are restored automatically after your phone restarts, and tapping a reminder opens that task. Honest limits: Android battery savers can delay notifications, reminders use inexact scheduling to avoid special exact-alarm permission so one can arrive a few minutes late, and if you force-stop TaskForge in Android settings its reminders stay silent until you open the app again. If notifications are blocked, TaskForge still shows due and overdue tasks when you open it.
 
 ## Search, filters, and sorting
 
@@ -70,7 +70,9 @@ Sort by Smart, Due date, Priority, Title, or Newest. Your sort choice is remembe
 
 Menu → Backup & restore exports one JSON file with all projects, tasks, and your streak history. Android opens the system save picker so you choose where the file goes. Keep it somewhere safe.
 
-Import replaces the current data after confirmation. Imported files are checked field by field: unknown or unsafe content is dropped, sizes are capped, and a file that is not a TaskForge backup is rejected without touching your data.
+Import replaces the current data after confirmation and keeps a safety copy of the data it replaced, so you can undo the import from the message that appears or later in Backup & restore. Imported files are checked field by field: unknown or unsafe content is dropped, sizes are capped, TaskForge tells you how much could not be kept, and a file that is not a TaskForge backup is rejected without touching your data. Deleting a task can also be undone from the message that appears.
+
+If saved data ever cannot be loaded completely, TaskForge preserves the original copy instead of overwriting it; restore, export, or discard it in Backup & restore. If storage fills up, a red banner stays on screen and the change is not saved until you export a backup and remove old tasks.
 
 Deleting the app deletes its data. Export a backup first if you want to keep it.
 

@@ -208,4 +208,23 @@ html.reduced-motion *,html.reduced-motion *::before,html.reduced-motion *::after
 .center-note{text-align:center;margin:0 0 14px}
 .big-pct{font-size:1.4rem;color:var(--gold-bright)}
 
-#filterBar[hidden],#scrim[hidden],#toast[hidden]{display:none!important}
+#filterBar[hidden],#scrim[hidden],#toast[hidden],#storageBanner[hidden]{display:none!important}
+#storageBanner{position:fixed;left:50%;top:calc(10px + env(safe-area-inset-top));
+  transform:translateX(-50%);z-index:95;width:min(640px,94vw);box-sizing:border-box;
+  display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+  background:linear-gradient(180deg,#3a0d12,#24070b);border:1px solid #e01e2b;
+  color:#fff;border-radius:14px;padding:13px 16px;box-shadow:var(--shadow)}
+#storageBanner span{flex:1;min-width:min(260px,100%);overflow-wrap:anywhere}
+#storageBanner button{flex:none;min-height:44px;border-radius:10px;border:1px solid var(--gold);
+  background:#101014;color:var(--gold-bright);font:inherit;font-weight:700;
+  padding:8px 14px;cursor:pointer}
+.confirm-scrim{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:90;animation:fade .22s}
+.confirm-card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(460px,94vw);max-height:92dvh;overflow-y:auto;box-sizing:border-box;z-index:91;
+  background:linear-gradient(180deg,#1a1a25,#101018);border:1px solid var(--line);
+  border-radius:20px;padding:20px;box-shadow:var(--shadow)}
+.confirm-card h2{margin:0 0 10px;font-size:1.2rem;color:var(--text-strong);overflow-wrap:anywhere}
+.confirm-card p{overflow-wrap:anywhere;line-height:1.5}
+.toast-action{margin-left:14px;min-height:40px;border-radius:10px;border:1px solid var(--gold);
+  background:#101014;color:var(--gold-bright);font:inherit;font-weight:700;
+  padding:6px 14px;cursor:pointer}

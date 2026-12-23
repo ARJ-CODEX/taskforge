@@ -5,7 +5,7 @@ Recursive class glob + compiled-vs-dex assertion, align/sign/verify/checksum
 in-pipeline, runtime-only asset whitelist. Signs with the stable A.R.J key
 (password via apksigner pass file only; never read or printed here).
 """
-import hashlib, pathlib, re, shutil, subprocess, zipfile
+import hashlib, json, pathlib, re, shutil, subprocess, zipfile
 
 ROOT = pathlib.Path.home() / "workspace"
 APP = ROOT / "taskforge"
@@ -17,6 +17,46 @@ SIGN = ROOT / "native-signing"
 EXPECTED = "9aa27638b892a5b50a9501d4039a158b54abbb75e5b633234c76dacfa7e9afdc"
 VERSION = "1.0.1"
 PKG = "com.arj.taskforge"
+
+def version_code(version):
+    """Derive Android versionCode from VERSION: 1.0.1 -> 10001 (H1).
+    Never hardcode it separately in the manifest or assertions."""
+    parts = version.split(".")
+    assert len(parts) == 3 and all(x.isdigit() for x in parts), version
+    major, minor, patch = (int(x) for x in parts)
+    assert minor < 100 and patch < 100, version
+    return major * 10000 + minor * 100 + patch
+
+VERSION_CODE = version_code(VERSION)
+
+def render_manifest(text, version):
+    """Stamp versionName/versionCode derived from VERSION into the
+    manifest text; the checked-in values must already match, so drift
+    fails the build instead of shipping a stale code (H1)."""
+    code = str(version_code(version))
+    name_m = re.search(r'android:versionName="([^"]+)"', text)
+    code_m = re.search(r'android:versionCode="(\d+)"', text)
+    assert name_m and code_m, "manifest version attributes missing"
+    assert name_m.group(1) == version, (name_m.group(1), version)
+    assert code_m.group(1) == code, (code_m.group(1), code)
+    text = re.sub(r'android:versionName="[^"]+"',
+                  f'android:versionName="{version}"', text)
+    text = re.sub(r'android:versionCode="\d+"',
+                  f'android:versionCode="{code}"', text)
+    return text
+
+def assert_asset_hashes(stage, apk=None):
+    """Staged (and shipped) assets must be byte-identical to source.
+    A stale staged app.js once shipped without the export fix (C1)."""
+    for name in ASSETS:
+        assert sha256(stage / name) == sha256(APP / name), \
+            f"staged asset differs from source: {name}"
+    if apk is not None:
+        with zipfile.ZipFile(apk) as z:
+            for name in ASSETS:
+                shipped = hashlib.sha256(z.read("assets/" + name)).hexdigest()
+                assert shipped == sha256(APP / name), \
+                    f"shipped asset differs from source: {name}"
 import os
 env = dict(os.environ, JAVA_HOME=str(JDK),
            PATH=str(JDK / "bin") + ":" + os.environ["PATH"],
@@ -53,17 +93,23 @@ def main():
         shutil.rmtree(work)
     stage = work / "assets"
     stage.mkdir(parents=True)
+    pkg_version = json.loads((APP / "package.json").read_text())["version"]
+    assert pkg_version == VERSION, (pkg_version, VERSION)
     for name in ASSETS:
         src = APP / name
         assert src.exists(), src
         shutil.copy2(src, stage / name)
     assert (stage / "index.html").exists()
+    assert_asset_hashes(stage)
+    manifest = work / "AndroidManifest.xml"
+    manifest.write_text(render_manifest(
+        (APP / "android" / "AndroidManifest.xml").read_text(), VERSION))
 
     run([BT / "aapt2", "compile", "--dir", APP / "android" / "res",
          "-o", work / "res.zip"])
     unsigned = work / "unsigned.apk"
     run([BT / "aapt2", "link", "-o", unsigned, "-I", JAR,
-         "--manifest", APP / "android" / "AndroidManifest.xml",
+         "--manifest", manifest,
          "-A", stage, work / "res.zip"])
 
     classes_dir = work / "classes"
@@ -84,6 +130,13 @@ def main():
     # d8 may add synthetic backport helpers (e.g. try-with-resources);
     # every compiled class must be present, extras must be synthetic only.
     assert expected <= in_dex, ("dex missing", expected - in_dex)
+    # Every compiled inner/anonymous class ($1..$6, NativeBridge$N) must
+    # be in the dex: omitting them crashed real devices before (C1).
+    inner = {c for c in expected if "$" in c}
+    assert inner and inner <= in_dex, ("dex missing inner classes", inner - in_dex)
+    for top in ("MainActivity", "ReminderReceiver", "BootReceiver",
+                "MainActivity$NativeBridge"):
+        assert f"L{PKG.replace('.', '/')}/{top};" in in_dex, top
     assert all("$$" in c for c in in_dex - expected), ("dex extra", in_dex - expected)
     expected = in_dex
 
@@ -111,7 +164,7 @@ def main():
     pkg_info = re.search(
         r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'",
         badging).groups()
-    assert pkg_info == (PKG, "10001", VERSION), pkg_info
+    assert pkg_info == (PKG, str(VERSION_CODE), VERSION), pkg_info
     final_dex = {c for c in dex_classes(dest)
                  if c.startswith("L" + PKG.replace(".", "/") + "/")}
     assert final_dex == expected, (final_dex, expected)
@@ -119,10 +172,11 @@ def main():
         shipped = sorted(n[7:] for n in z.namelist()
                          if n.startswith("assets/") and not n.endswith("/"))
     assert shipped == sorted(ASSETS), shipped
+    assert_asset_hashes(stage, dest)
 
     notes = out_dir / "RELEASE_NOTES.md"
     notes.write_text(
-        "# TaskForge 1.0.1 for Android\n\n"
+        f"# TaskForge {VERSION} for Android\n\n"
         "A complete offline task manager by A.R.J (FORGE brand).\n\n"
         "- Tasks with projects, priorities, due dates/times in English (en-US), "
         "recurrence, subtasks, archive, and plain-English quick add.\n"
@@ -144,9 +198,9 @@ def main():
         "- Back law: Back on the main screen asks Stay/Exit; unsaved edits ask "
         "Discard/Keep editing instead of being lost silently.\n"
         "- Signed with the A.R.J Android release key. Android only.\n"
-        "- Honest limits: reminders can be delayed by battery savers and "
-        "do not survive a reboot until the app is opened again; "
-        "real-device install/launch verification is still required.\n")
+        "- Reminders are re-armed after a reboot; battery savers can "
+        "still delay them, and a force-stopped app stays silent until "
+        "it is opened again.\n")
     sums = out_dir / "SHA256SUMS"
     sums.write_text("".join(
         f"{sha256(out_dir / name)}  {name}\n"

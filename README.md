@@ -6,7 +6,7 @@ no account, no tracking. Source and releases: https://github.com/ARJ-CODEX/taskf
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.1 (2026-12-17)
+**Current version:** 1.0.1 (2026-12-23)
 
 **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.1`)
 

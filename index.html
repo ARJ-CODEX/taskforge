@@ -89,7 +89,12 @@
       <button type="button" data-view="stats" class="nav-btn"><span aria-hidden="true">◔</span>Stats</button>
     </nav>
   </main>
+  <div id="storageBanner" role="alert" hidden>
+    <span id="storageBannerText"></span>
+    <button id="storageBannerExport" type="button">Export backup</button>
+  </div>
   <div id="sheetRoot"></div>
+  <div id="confirmRoot"></div>
   <div id="toast" role="status" aria-live="polite" hidden></div>
 </div>
 <input id="importFile" type="file" accept=".json,application/json" hidden>

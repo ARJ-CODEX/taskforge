@@ -13,6 +13,9 @@
   var RECURRENCES = ["none", "daily", "weekly", "monthly", "yearly"];
   var MAX_TASKS = 5000, MAX_PROJECTS = 200, MAX_SUBTASKS = 100;
   var MAX_TITLE = 300, MAX_NOTES = 10000, MAX_NAME = 80;
+  /* One backup size limit everywhere: import, export, and the native
+     save bridge all refuse above this many characters (M14). */
+  var MAX_BACKUP = 20 * 1024 * 1024;
 
   function normalizeDigits(s) {
     return String(s == null ? "" : s).replace(/[٠-٩۰-۹]/g, function (c) {
@@ -84,6 +87,33 @@
     var x = nextDate(d, recurrence, interval);
     return x ? dateKey(x) : null;
   }
+  function gcd(x, y) { while (y) { var t = x % y; x = y; y = t; } return x; }
+  function isLeap(y) { return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0); }
+  /* True if some February visited by startMonth + k*perM (k=1..skip)
+     falls in a non-leap year, so iterative clamping reaches 28. */
+  function febCanBe28(startMonth, perM, skip) {
+    var firstK = -1;
+    for (var k = 1; k <= Math.min(skip, 12); k++) {
+      if (((startMonth + k * perM) % 12 + 12) % 12 === 1) { firstK = k; break; }
+    }
+    if (firstK < 0) return false;
+    var yearStep = perM / gcd(perM, 12);
+    var firstYear = Math.floor((startMonth + firstK * perM) / 12);
+    var visits = Math.floor((skip - firstK) / (12 / gcd(perM, 12))) + 1;
+    for (var j = 0; j < Math.min(visits, 100); j++) {
+      if (!isLeap(firstYear + j * yearStep)) return true;
+    }
+    /* All visited years leap: only possible when the step keeps the
+       year divisible by 4; a non-leap century year is then the only
+       way to reach 28, and it repeats every 400/gcd(step,400) visits. */
+    if (visits > 100) {
+      var period = 400 / gcd(yearStep, 400);
+      for (var m = 100; m < Math.min(visits, 100 + period); m++) {
+        if (!isLeap(firstYear + m * yearStep)) return true;
+      }
+    }
+    return false;
+  }
   /* Expand occurrences in [startKey, endKey] inclusive, capped. */
   function expandRecurrence(firstKey, recurrence, interval, startKey, endKey, cap) {
     var out = [], limit = Math.min(cap == null ? 366 : cap, 2000);
@@ -100,10 +130,32 @@
         skip = Math.floor((b - a) / 86400000 / per);
         if (skip > 0) cur = dateKey(addDays(a, skip * per));
       } else {
+        /* Arithmetic jump, no O(months) loop. Iterative month-end
+           clamping only ever lowers the day, so the final day is the
+           original day capped by the shortest visited month. Visited
+           month residues cycle within 12 steps; February is 28 unless
+           every visited February year is a leap year. */
         var perM = recurrence === "monthly" ? step0 : 12 * step0;
         var months = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
         skip = Math.floor(months / perM);
-        for (var k = 0; k < skip; k++) cur = nextOccurrence(cur, recurrence, interval);
+        if (skip > 0) {
+          var startMonth = a.getFullYear() * 12 + a.getMonth();
+          var dayCap = a.getDate();
+          var cycle = 12 / gcd(perM, 12);
+          for (var k = 1; k <= Math.min(skip, cycle); k++) {
+            var vm = ((startMonth + k * perM) % 12 + 12) % 12;
+            if (vm === 1) {
+              if (febCanBe28(startMonth, perM, skip)) dayCap = Math.min(dayCap, 28);
+              else dayCap = Math.min(dayCap, 29);
+            } else {
+              dayCap = Math.min(dayCap, [31,29,31,30,31,30,31,31,30,31,30,31][vm]);
+            }
+          }
+          var endMonth = startMonth + skip * perM;
+          var ey = Math.floor(endMonth / 12), em = ((endMonth % 12) + 12) % 12;
+          var last = new Date(ey, em + 1, 0).getDate();
+          cur = dateKey(new Date(ey, em, Math.min(dayCap, last)));
+        }
       }
     }
     /* Step a Date object instead of re-parsing/formatting a key on every
@@ -117,22 +169,28 @@
     }
     return out;
   }
-  function sanitizeSubtask(raw) {
+  function sanitizeSubtask(raw, report) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     var title = cleanText(raw.title, MAX_TITLE).trim();
     if (!title) return null;
+    if (report && typeof raw.title === "string" && raw.title.trim().length > MAX_TITLE)
+      report.truncated++;
     return { id: isId(raw.id) ? raw.id : uid("sub"), title: title,
              done: raw.done === true };
   }
-  function sanitizeTask(raw, projectIds) {
+  function sanitizeTask(raw, projectIds, report) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     var title = cleanText(raw.title, MAX_TITLE).trim();
     if (!title) return null;
+    if (report) {
+      if (raw.title.trim().length > MAX_TITLE) report.truncated++;
+      if (typeof raw.notes === "string" && raw.notes.length > MAX_NOTES) report.truncated++;
+    }
     var due = parseDateKey(raw.due) ? raw.due : "";
     var subs = [], subSeen = Object.create(null);
     if (Array.isArray(raw.subtasks)) {
       for (var i = 0; i < raw.subtasks.length && subs.length < MAX_SUBTASKS; i++) {
-        var s = sanitizeSubtask(raw.subtasks[i]);
+        var s = sanitizeSubtask(raw.subtasks[i], report);
         if (s) {
           if (subSeen[s.id]) s.id = uid("sub");
           subSeen[s.id] = true;
@@ -140,6 +198,8 @@
         }
       }
     }
+    if (report && Array.isArray(raw.subtasks))
+      report.subtasksDropped += raw.subtasks.length - subs.length;
     var reminder = [0, 5, 10, 15, 30, 60, 1440].indexOf(raw.reminderMin) >= 0
       ? raw.reminderMin : -1;
     return {
@@ -163,6 +223,9 @@
       /* Date key of the next occurrence already spawned from this task, so
          reopen + re-complete never duplicates it. "" = none spawned. */
       nextSpawnedFor: parseDateKey(raw.nextSpawnedFor) ? raw.nextSpawnedFor : "",
+      /* Parent task id when this task was spawned by recurrence, so
+         deleting the spawn can re-arm the parent (M9). */
+      spawnedFrom: isId(raw.spawnedFrom) ? raw.spawnedFrom : "",
       createdAt: Number.isFinite(raw.createdAt)
         ? Math.max(0, Math.min(raw.createdAt, 253402300799999)) : Date.now(),
       completedAt: Number.isFinite(raw.completedAt)
@@ -188,7 +251,13 @@
   }
   /* Hostile-import-safe: rebuilds state from whitelisted fields only.
      Never merges raw objects, so __proto__/constructor keys cannot leak. */
-  function sanitizeState(raw) {
+  function emptyReport() {
+    return { tasksIn: 0, tasksKept: 0, tasksDropped: 0,
+      projectsIn: 0, projectsKept: 0, projectsDropped: 0,
+      subtasksDropped: 0, completionsDropped: 0, truncated: 0 };
+  }
+  function sanitizeState(raw, report) {
+    report = report || emptyReport();
     var state = defaultState();
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return state;
     var projects = [{ id: "inbox", name: "Inbox", color: "gold", archived: false }];
@@ -196,18 +265,24 @@
        id strings and must behave as ordinary keys, not inherited members. */
     var seen = Object.create(null); seen.inbox = true;
     if (Array.isArray(raw.projects)) {
+      report.projectsIn = raw.projects.length;
       for (var i = 0; i < raw.projects.length && projects.length < MAX_PROJECTS; i++) {
         var p = sanitizeProject(raw.projects[i]);
         if (p && !seen[p.id]) { seen[p.id] = true; projects.push(p); }
       }
+      report.projectsKept = projects.length - 1;
+      report.projectsDropped = report.projectsIn - report.projectsKept;
     }
     state.projects = projects;
     var tasks = [], taskSeen = Object.create(null);
     if (Array.isArray(raw.tasks)) {
+      report.tasksIn = raw.tasks.length;
       for (var j = 0; j < raw.tasks.length && tasks.length < MAX_TASKS; j++) {
-        var t = sanitizeTask(raw.tasks[j], seen);
+        var t = sanitizeTask(raw.tasks[j], seen, report);
         if (t && !taskSeen[t.id]) { taskSeen[t.id] = true; tasks.push(t); }
       }
+      report.tasksKept = tasks.length;
+      report.tasksDropped = report.tasksIn - report.tasksKept;
     }
     state.tasks = tasks;
     if (Array.isArray(raw.completions)) {
@@ -217,6 +292,7 @@
       for (var c = raw.completions.length - 1; c >= 0 && kept.length < 3660; c--) {
         if (parseDateKey(raw.completions[c])) kept.push(raw.completions[c]);
       }
+      report.completionsDropped = raw.completions.length - kept.length;
       state.completions = kept.reverse();
     }
     if (raw.settings && typeof raw.settings === "object") {
@@ -226,8 +302,8 @@
     }
     return state;
   }
-  function parseBackup(text) {
-    if (typeof text !== "string" || text.length > 20 * 1024 * 1024)
+  function parseBackupWithReport(text) {
+    if (typeof text !== "string" || text.length > MAX_BACKUP)
       throw new Error("Backup file is missing or too large (20 MB limit).");
     var raw;
     try { raw = JSON.parse(text); } catch (e) {
@@ -235,7 +311,27 @@
     }
     if (!raw || raw.app !== "TaskForge" || !raw.state)
       throw new Error("That file is not a TaskForge backup.");
-    return sanitizeState(raw.state);
+    var report = emptyReport();
+    return { state: sanitizeState(raw.state, report), report: report };
+  }
+  function parseBackup(text) { return parseBackupWithReport(text).state; }
+  function reportSummary(report) {
+    if (!report) return "";
+    var parts = [];
+    if (report.tasksDropped) parts.push(report.tasksDropped + " task(s) dropped");
+    if (report.projectsDropped) parts.push(report.projectsDropped + " project(s) dropped");
+    if (report.subtasksDropped) parts.push(report.subtasksDropped + " subtask(s) dropped");
+    if (report.completionsDropped) parts.push(report.completionsDropped + " streak day(s) dropped");
+    if (report.truncated) parts.push(report.truncated + " field(s) shortened to fit limits");
+    return parts.join(", ");
+  }
+  /* Unique export name so repeated exports never collide (M7). */
+  function exportFileName(now, rand) {
+    var d = now || new Date();
+    var suffix = rand != null ? String(rand)
+      : Math.random().toString(36).slice(2, 6);
+    return "taskforge-backup-" + dateKey(d) + "-" + pad(d.getHours()) +
+      pad(d.getMinutes()) + pad(d.getSeconds()) + "-" + suffix + ".json";
   }
   function makeBackup(state, now) {
     return JSON.stringify({ app: "TaskForge", version: VERSION,
@@ -311,11 +407,16 @@
     else if ((m = /\s(\d{4}-\d{2}-\d{2})\s/.exec(s)) && parseDateKey(m[1])) {
       out.due = m[1]; s = s.replace(m[0], " ");
     }
-    if ((m = /\s(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\s/i.exec(s))) {
+    /* Time: optional "at", trailing punctuation allowed, but a range
+       ("9:00 - 10:00") or a longer colon chain ("9:00:30") is context
+       that must not be eaten as a due time. */
+    var isRange = /\d{1,2}(?::[0-5]\d)?\s*(?:am|pm)?\s*[-\u2013]\s*\d{1,2}(?::[0-5]\d)?\s*(?:am|pm)/i.test(s) ||
+      /\d{1,2}:[0-5]\d\s*[-\u2013]\s*\d{1,2}:[0-5]\d/.test(s);
+    if (!isRange && (m = /\s(?:at\s+)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)(?=[\s.,!?;])\s*[.,!?;]?\s/i.exec(s))) {
       var hour = (+m[1]) % 12 + (/pm/i.test(m[3]) ? 12 : 0);
       out.time = pad(hour) + ":" + (m[2] || "00"); s = s.replace(m[0], " ");
       if (!out.due) out.due = dateKey(base);
-    } else if ((m = /\s([01]?\d|2[0-3]):([0-5]\d)\s/.exec(s))) {
+    } else if (!isRange && (m = /\s(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)(?![0-9:])(?!\s*[-\u2013]\s*\d)(?=[\s.,!?;])\s*[.,!?;]?\s/.exec(s))) {
       out.time = pad(+m[1]) + ":" + m[2]; s = s.replace(m[0], " ");
       if (!out.due) out.due = dateKey(base);
     }
@@ -374,6 +475,107 @@
       (plan === "pro" && ENTITLEMENTS.pro.indexOf(feature) >= 0);
   }
 
+
+  /* Save a text file through the real platform path and report what
+     actually happened. Android WebView has no blob-download handling, so
+     a[download] there silently saves nothing: never use it when a native
+     shell is present without a save bridge, and never toast success
+     before the native save/share/download really completed.
+     Result: {ok, cancelled, busy, unconfirmed, reason}. */
+  let nativeSavePending = null;
+  let capacitorSaveBusy = false;
+  let capacitorExportSeq = 0;
+  function saveTextFile(env, name, mime, text) {
+    env = env || {};
+    const win = env.window || {};
+    if (typeof text !== "string") return Promise.resolve({ ok: false, reason: "failed" });
+    if (text.length > MAX_BACKUP) return Promise.resolve({ ok: false, reason: "too-large" });
+    let bridge = null, bridgeKind = null;
+    if (win.ArjoNativeSave && typeof win.ArjoNativeSave.saveText === "function") { bridge = win.ArjoNativeSave; bridgeKind = "saveText"; }
+    else if (win.TaskForgeNative && typeof win.TaskForgeNative.saveText === "function") { bridge = win.TaskForgeNative; bridgeKind = "saveText"; }
+    else if (win.TaskForgeNative && typeof win.TaskForgeNative.exportBackup === "function") { bridge = win.TaskForgeNative; bridgeKind = "exportBackup"; }
+    if (bridge) {
+      if (nativeSavePending || capacitorSaveBusy) return Promise.resolve({ ok: false, busy: true, reason: "busy" });
+      if (text.length > MAX_BACKUP) return Promise.resolve({ ok: false, reason: "too-large" });
+      return new Promise((resolve) => {
+        /* Identity-checked settle: a late callback from an earlier save
+           must never settle a later save as saved. */
+        const settle = (result) => {
+          if (nativeSavePending !== settle) return;
+          nativeSavePending = null;
+          resolve(result);
+        };
+        nativeSavePending = settle;
+        win.TaskForgeExportResult = (ok) => settle(ok
+          ? { ok: true, reason: "native" }
+          : { ok: false, cancelled: true, reason: "cancelled" });
+        try {
+          const r = bridgeKind === "exportBackup"
+            ? bridge.exportBackup(name, text) : bridge.saveText(name, mime, text);
+          if (r && typeof r.then === "function") r.then((v) => {
+            if (v && (v.canceled || v.cancelled)) settle({ ok: false, cancelled: true, reason: "cancelled" });
+            else if (v && v.ok === false) settle({ ok: false, reason: "failed" });
+            else settle({ ok: true, reason: "native" });
+          }, () => settle({ ok: false, reason: "failed" }));
+          else if (r === false) settle({ ok: false, reason: "failed" });
+          else if (r && typeof r === "object" && (r.canceled || r.cancelled))
+            settle({ ok: false, cancelled: true, reason: "cancelled" });
+          else if (r && typeof r === "object" && r.ok === false)
+            settle({ ok: false, reason: "failed" });
+          else if (r && typeof r === "object" && r.ok === true)
+            settle({ ok: true, reason: "native" });
+          /* Otherwise callback-driven: wait, never guess the outcome. */
+        } catch (e) { settle({ ok: false, reason: "failed" }); }
+      });
+    }
+    const plugins = win.Capacitor && win.Capacitor.Plugins;
+    if (plugins && plugins.Filesystem && plugins.Share) {
+      if (capacitorSaveBusy || nativeSavePending) return Promise.resolve({ ok: false, busy: true, reason: "busy" });
+      capacitorSaveBusy = true;
+      const fs = plugins.Filesystem, share = plugins.Share;
+      let uri = null, written = false;
+      const unique = Date.now().toString(36) + "-" + (++capacitorExportSeq).toString(36) +
+        "-" + Math.random().toString(36).slice(2, 8);
+      const cacheName = /\.[^.]+$/.test(name)
+        ? name.replace(/\.[^.]+$/, "-" + unique + "$&") : name + "-" + unique;
+      const cleanupNow = () => (!written || !fs.deleteFile)
+        ? Promise.resolve()
+        : Promise.resolve(fs.deleteFile({ path: cacheName, directory: "CACHE" })).catch(() => {});
+      /* Recipient may read the URI lazily and Android can report cancel
+         after a target was picked: keep the CACHE copy for a grace
+         period after success/cancel, delete at once only on failure. */
+      const cleanupLater = () => { (env.setTimeout || setTimeout)(() => cleanupNow(), 60000); };
+      const finish = (result) => { capacitorSaveBusy = false; return result; };
+      return Promise.resolve()
+        .then(() => fs.writeFile({ path: cacheName, data: text, directory: "CACHE", encoding: "utf8" }))
+        .then((w) => {
+          written = true; uri = w && w.uri;
+          if (!uri) throw new Error("no uri");
+          return share.share({ title: name, dialogTitle: "Save " + name, files: [uri] });
+        })
+        .then(() => { cleanupLater(); return finish({ ok: true, reason: "share" }); })
+        .catch((e) => {
+          const cancelled = /cancel|abort/i.test(String((e && (e.message || e.code)) || e || ""));
+          if (cancelled) { cleanupLater(); return finish({ ok: false, cancelled: true, unconfirmed: true, reason: "cancelled" }); }
+          return cleanupNow().then(() => finish({ ok: false, reason: "failed" }));
+        });
+    }
+    if (win.TaskForgeNative || win.ArjNative || win.ArjoNativeSave || win.Capacitor) {
+      /* Native shell without a working save path: a blob download would
+         save nothing, so fail honestly instead of faking success. */
+      return Promise.resolve({ ok: false, reason: "no-native-save" });
+    }
+    try {
+      const blob = new env.Blob([text], { type: mime + ";charset=utf-8" });
+      const url = env.URL.createObjectURL(blob);
+      const a = env.document.createElement("a");
+      a.href = url; a.download = name;
+      env.document.body.appendChild(a); a.click(); a.remove();
+      (env.setTimeout || setTimeout)(() => env.URL.revokeObjectURL(url), 4000);
+      return Promise.resolve({ ok: true, reason: "download" });
+    } catch (e) { return Promise.resolve({ ok: false, reason: "failed" }); }
+  }
+
   return { VERSION: VERSION, STATUSES: STATUSES, PRIORITIES: PRIORITIES,
     RECURRENCES: RECURRENCES, MAX_TASKS: MAX_TASKS,
     MAX_PROJECTS: MAX_PROJECTS, MAX_SUBTASKS: MAX_SUBTASKS, normalizeDigits: normalizeDigits,
@@ -381,9 +583,12 @@
     addDays: addDays, nextOccurrence: nextOccurrence,
     expandRecurrence: expandRecurrence, sanitizeTask: sanitizeTask,
     sanitizeState: sanitizeState, defaultState: defaultState,
-    parseBackup: parseBackup, makeBackup: makeBackup,
+    parseBackup: parseBackup, parseBackupWithReport: parseBackupWithReport,
+    emptyReport: emptyReport, reportSummary: reportSummary,
+    exportFileName: exportFileName, MAX_BACKUP: MAX_BACKUP,
+    makeBackup: makeBackup,
     compareTasks: compareTasks, filterTasks: filterTasks,
     parseQuickAdd: parseQuickAdd, computeStats: computeStats,
     formatDue: formatDue, reminderAt: reminderAt,
-    hasEntitlement: hasEntitlement, ENTITLEMENTS: ENTITLEMENTS };
+    hasEntitlement: hasEntitlement, ENTITLEMENTS: ENTITLEMENTS, saveTextFile: saveTextFile };
 });

@@ -11,5 +11,4 @@ A complete offline task manager by A.R.J (FORGE brand).
 - Heavy-test hardened: capped rendering for very large lists, diff-synced reminders with no ghost alarms, focus-trapped sheets, inert closed drawer, 44 px touch targets.
 - Back law: Back on the main screen asks Stay/Exit; unsaved edits ask Discard/Keep editing instead of being lost silently.
 - Signed with the A.R.J Android release key. Android only.
-- Honest limits: reminders can be delayed by battery savers and do not survive a reboot until the app is opened again; real-device install/launch verification is still required.
-- Official downloads: https://github.com/ARJ-CODEX/taskforge/releases (tag `v1.0.1`). Verify assets against `SHA256SUMS`.
+- Reminders are re-armed after a reboot; battery savers can still delay them, and a force-stopped app stays silent until it is opened again.
