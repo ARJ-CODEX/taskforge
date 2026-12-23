@@ -15,11 +15,11 @@ JAR = NB / "toolchain/android-sdk/platforms/android-35/android.jar"
 JDK = NB / "toolchain/jdk21"
 SIGN = ROOT / "native-signing"
 EXPECTED = "9aa27638b892a5b50a9501d4039a158b54abbb75e5b633234c76dacfa7e9afdc"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 PKG = "com.arj.taskforge"
 
 def version_code(version):
-    """Derive Android versionCode from VERSION: 1.0.1 -> 10001 (H1).
+    """Derive Android versionCode from VERSION: 1.0.2 -> 10002 (H1).
     Never hardcode it separately in the manifest or assertions."""
     parts = version.split(".")
     assert len(parts) == 3 and all(x.isdigit() for x in parts), version
@@ -197,6 +197,7 @@ def main():
         "sheets, inert closed drawer, 44 px touch targets.\n"
         "- Back law: Back on the main screen asks Stay/Exit; unsaved edits ask "
         "Discard/Keep editing instead of being lost silently.\n"
+        "- Hardening: storage-full rollback with a persistent warning, corrupt-data preservation, editor edits kept through delete/archive/duplicate, reboot-safe reminders, and build-time asset verification.\n"
         "- Signed with the A.R.J Android release key. Android only.\n"
         "- Reminders are re-armed after a reboot; battery savers can "
         "still delay them, and a force-stopped app stays silent until "

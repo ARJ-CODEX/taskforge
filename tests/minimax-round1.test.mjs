@@ -177,12 +177,12 @@ test("C1/H1: build.py derives versionCode, asserts asset hashes and inner classe
 import importlib.util
 spec = importlib.util.spec_from_file_location("b", "android/build.py")
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-assert m.version_code("1.0.1") == 10001
+assert m.version_code("1.0.2") == 10002
 assert m.version_code("2.3.4") == 20304
 text = open("android/AndroidManifest.xml").read()
-assert 'android:versionCode="10001"' in m.render_manifest(text, m.VERSION)
+assert 'android:versionCode="10002"' in m.render_manifest(text, m.VERSION)
 try:
-    m.render_manifest(text.replace("10001", "99999"), m.VERSION)
+    m.render_manifest(text.replace("10002", "99999"), m.VERSION)
     raise SystemExit("drift not caught")
 except AssertionError:
     pass
@@ -192,5 +192,5 @@ print("build-helpers-ok")`], { encoding: "utf8" });
   assert.match(build, /assert_asset_hashes\(stage, dest\)/);
   assert.match(build, /dex missing inner classes/);
   assert.match(build, /"BootReceiver"/);
-  assert.doesNotMatch(build, /"10001"/);
+  assert.doesNotMatch(build, /"10002"/);
 });

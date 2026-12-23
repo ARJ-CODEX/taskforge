@@ -2,6 +2,14 @@
 
 Official downloads: https://github.com/ARJ-CODEX/taskforge/releases
 
+## 1.0.2 - 2026-12-24
+
+- Back law: pressing Back on the main screen now asks Stay/Exit before closing; unsaved form edits ask Discard/Keep editing instead of being lost silently. Ordinary internal Back stays immediate.
+- Storage-full saves roll back and show a persistent warning instead of a success message, and corrupt stored data is preserved with a restore option instead of being overwritten at startup.
+- Deleting, archiving, or duplicating from the editor no longer discards unsaved edits, and subtask edits count as unsaved changes.
+- Reminder notifications are re-armed after a reboot, cancelled reminders leave no ghost alarms, and tapping a notification reuses the running app.
+- Backup import keeps a safety copy, reports anything dropped by limits, and export/import share one size ceiling; the Android build derives versionCode from the version and verifies shipped assets match the current source.
+
 ## 1.0.1
 
 - Back law: pressing Back on the main screen now asks Stay/Exit before closing; unsaved form edits (and running work where applicable) ask Discard/Keep editing instead of being lost silently. Ordinary internal Back stays immediate.

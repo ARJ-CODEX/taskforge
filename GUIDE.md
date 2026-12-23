@@ -1,6 +1,6 @@
 # TaskForge User Guide
 
-**Current version:** 1.0.1 (2026-12-23) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.1`)
+**Current version:** 1.0.2 (2026-12-24) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.2`)
 
 By A.R.J. FORGE brand. Android only, fully offline.
 
