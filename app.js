@@ -853,10 +853,8 @@
       '<p><strong class="gold-h">TaskForge</strong> is a FORGE app by A.R.J — ' +
       "projects, board, agenda, recurrence, reminders, stats, and backup, fully offline.</p>" +
       "<p>The free version is complete: every feature in the user guide is included.</p>" +
-      "<p>No Pro checkout, sponsor page, or crypto payment is configured yet, so TaskForge does not " +
-      "pretend one exists. When A.R.J publishes those details they will appear here; no wallet " +
-      "address is shown because none has been published.</p>" +
-      '<p>Source and releases: github.com/ARJ-CODEX</p>' +
+      "<p>No Pro checkout is configured yet, so TaskForge does not pretend one exists. " +
+      "To support A.R.J, tap the coffee icon — it opens the official donate page.</p>" +
       '<p class="foot-note">Copyright (c) A.R.J. All rights reserved. Proprietary A.R.J license.</p>');
   }
   function storedCopy(key) {

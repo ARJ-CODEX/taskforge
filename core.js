@@ -466,8 +466,8 @@
     d.setHours(+parts[0], +parts[1], 0, 0);
     return d.getTime() - task.reminderMin * 60000;
   }
-  /* Entitlement architecture: free is complete; Pro/sponsor are placeholders
-     until A.R.J publishes real details. No fake checkout, no wallet. */
+  /* Entitlement architecture: free is complete; Pro is a placeholder until
+     A.R.J publishes a real checkout. Support uses the donate-page icon. */
   var ENTITLEMENTS = { free: ["tasks", "projects", "board", "agenda", "stats",
     "recurrence", "reminders", "backup"], pro: [] };
   function hasEntitlement(plan, feature) {

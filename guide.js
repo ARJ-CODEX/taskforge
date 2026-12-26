@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
   root.TaskForgeGuide = [
-    { title: "Download", body: ["Current version: 1.0.2 (2026-12-24)", "Official downloads: GitHub Releases: https://github.com/ARJ-CODEX/taskforge/releases (tag v1.0.2)", "Version 1.0.2 is a native Android release by A.R.J. Download TaskForge-1.0.2-android.apk from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.", "Verify before installing", "Download only from the official GitHub Releases page above. Verify the SHA-256 checksum of every downloaded asset against SHA256SUMS published with this release before installing; checksum verification does not replace code signing. No Pro checkout, sponsor link, crypto gateway, or wallet address is configured in this release, and no payment is taken in the app. The free version is complete. See CHANGELOG.md for version history and update notes. Back up or export your data before updating when the app provides an export option."] },
+    { title: "Download", body: ["Current version: 1.0.3 (2026-12-26)", "Official downloads: GitHub Releases: https://github.com/ARJ-CODEX/taskforge/releases (tag v1.0.3)", "Version 1.0.3 is a native Android release by A.R.J. Download TaskForge-1.0.3-android.apk from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.", "Verify before installing", "Download only from the official GitHub Releases page above. Verify the SHA-256 checksum of every downloaded asset against SHA256SUMS published with this release before installing; checksum verification does not replace code signing. No Pro checkout is configured in this release, and no payment is taken in the app. To support A.R.J, use the coffee icon in the app, which opens the official donate page: https://arj-donate.pages.dev. The free version is complete. See CHANGELOG.md for version history and update notes. Back up or export your data before updating when the app provides an export option."] },
     { title: "Start in one minute", body: [
       "Type a task in the box at the bottom and tap Add. That is all you need for your first task.",
       "Quick add understands plain English: 'Pay rent tomorrow 09:00 p1 #Home every month' sets the date, time, urgent priority, the Home project, and monthly recurrence in one line.",
@@ -51,8 +51,8 @@
       "Import failed: make sure the file is an unedited TaskForge backup and under 20 MB.",
       "Dates look wrong: confirm the due date and time in the task editor; TaskForge always displays English dates." ] },
     { title: "About, Pro, and contributors", body: [
-      "TaskForge is a FORGE app by A.R.J (github.com/ARJ-CODEX). The free version is the complete task manager described in this guide.",
-      "No Pro checkout, sponsor page, or crypto payment is configured yet, so the app does not pretend one exists. When A.R.J publishes those details, they will appear here. No wallet address is shown because none has been published.",
+      "TaskForge is a FORGE app by A.R.J. The free version is the complete task manager described in this guide.",
+      "No Pro checkout is configured yet, so the app does not pretend one exists. To support A.R.J, tap the coffee icon — it opens the official donate page.",
       "Verified bug reporters may opt in to be credited by name and GitHub profile as development contributors. A.R.J remains the owner; no credit is added without consent and verification." ] },
     { title: "Back button", body: [
       "Pressing Android Back on the main screen asks Stay or Exit before TaskForge closes.",

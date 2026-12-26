@@ -15,7 +15,7 @@ JAR = NB / "toolchain/android-sdk/platforms/android-35/android.jar"
 JDK = NB / "toolchain/jdk21"
 SIGN = ROOT / "native-signing"
 EXPECTED = "9aa27638b892a5b50a9501d4039a158b54abbb75e5b633234c76dacfa7e9afdc"
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 PKG = "com.arj.taskforge"
 
 def version_code(version):
@@ -65,7 +65,8 @@ env = dict(os.environ, JAVA_HOME=str(JDK),
 ASSETS = ["index.html", "style.css", "core.js", "app.js", "guide.js",
           "locale-en.js", "manifest.webmanifest", "icon.svg", "icon-192.png",
           "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png",
-          "favicon.ico", "GUIDE.md", "LICENSE"]
+          "favicon.ico", "arj-home.webp", "arj-donate.webp",
+          "GUIDE.md", "LICENSE"]
 
 def run(cmd, **kw):
     subprocess.run([str(c) for c in cmd], check=True, env=env, **kw)
@@ -198,6 +199,12 @@ def main():
         "- Back law: Back on the main screen asks Stay/Exit; unsaved edits ask "
         "Discard/Keep editing instead of being lost silently.\n"
         "- Hardening: storage-full rollback with a persistent warning, corrupt-data preservation, editor edits kept through delete/archive/duplicate, reboot-safe reminders, and build-time asset verification.\n"
+        "- A.R.J link icons: GitHub, apps home "
+        "(https://arj-apps.pages.dev), and coffee donate "
+        "(https://arj-donate.pages.dev) circular icons with the updated "
+        "padded apps-home artwork and © A.R.J (no year). No Pro checkout "
+        "is configured in this release, and no payment is taken in the "
+        "app; the free version is complete.\n"
         "- Signed with the A.R.J Android release key. Android only.\n"
         "- Reminders are re-armed after a reboot; battery savers can "
         "still delay them, and a force-stopped app stays silent until "

@@ -1,6 +1,6 @@
 # TaskForge User Guide
 
-**Current version:** 1.0.2 (2026-12-24) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.2`)
+**Current version:** 1.0.3 (2026-12-26) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.3`)
 
 By A.R.J. FORGE brand. Android only, fully offline.
 
@@ -100,9 +100,9 @@ Dates look wrong: confirm the due date and time in the task editor; TaskForge al
 
 ## About, Pro, and contributors
 
-TaskForge is a FORGE app by A.R.J (github.com/ARJ-CODEX). The free version is the complete task manager described in this guide.
+TaskForge is a FORGE app by A.R.J. The free version is the complete task manager described in this guide.
 
-No Pro checkout, sponsor page, or crypto payment is configured yet, so the app does not pretend one exists. When A.R.J publishes those details, they will appear here. No wallet address is shown because none has been published.
+No Pro checkout is configured yet, so the app does not pretend one exists. To support A.R.J, tap the coffee icon — it opens the official donate page.
 
 Verified bug reporters may opt in to be credited by name and GitHub profile as development contributors. A.R.J remains the owner; no credit is added without consent and verification.
 
