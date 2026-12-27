@@ -9,7 +9,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 
-/** Posts a TaskForge task reminder notification. By A.R.J. */
+/** Posts a TaskForge task reminder notification. © A.R.J. */
 public class ReminderReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context ctx, Intent intent) {
         if (intent == null) return;

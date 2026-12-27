@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TaskForge icon framing tests by A.R.J.
+"""TaskForge icon framing tests © A.R.J.
 Masks (circle / squircle / rounded-square), small sizes, safe-zone,
 no-crop and no-white checks, plus a contact-sheet evidence image."""
 import pathlib, sys

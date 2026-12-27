@@ -1,16 +1,16 @@
 # TaskForge
 
-A complete task manager for Android by A.R.J (FORGE brand). Fully offline,
+A complete task manager for Android (FORGE brand). Fully offline,
 no account, no tracking.
 
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.3 (2026-12-26)
+**Current version:** 1.0.5 (2026-12-27)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.5`)
 
-Version 1.0.3 is a native Android release by A.R.J. Download `TaskForge-1.0.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.0.5 is a native Android release. Download `TaskForge-1.0.5-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -30,12 +30,22 @@ Back inside TaskForge works immediately: it closes the open panel, sheet, or vie
   and times always rendered in English (en-US), recurrence (daily, weekly,
   monthly, yearly, every 1–365 steps), subtasks with progress, archive,
   duplicate, and delete with confirmation.
-- Quick add in plain English: `Pay rent tomorrow 09:00 p1 #Home every month`.
-- Four views: grouped List, Kanban Board (To do / Doing / Done), 14-day
-  Agenda including recurring occurrences, and Stats with completion
-  percentage, day streak, and last-7-days chart.
-- Search across titles, notes, and subtasks; due/priority filters;
-  Smart, due, priority, title, and newest sorting.
+- Quick add in plain English: `Pay rent tomorrow 09:00 p1 #Home @bills every month`.
+- Labels/tags that cut across projects, with filter chips above the list
+  (select several to require all of them), label counts, rename/delete
+  with undo, and `@label` quick-add syntax.
+- Smart lists: built-in Today / Overdue / Upcoming / No date / Urgent,
+  plus your own saved filters (search, project, due, priority, status,
+  labels, sort) that stay live in the menu.
+- Five views: grouped List, Kanban Board (To do / Doing / Done), 14-day
+  Agenda including recurring occurrences, a month Calendar with
+  drag-to-reschedule (or tap-to-select, tap-a-day), and Stats with
+  completion percentage, day streak, and last-7-days chart.
+- A real Android home-screen widget: today's open tasks, overdue count,
+  and a quick-add button that opens TaskForge ready to type. It shows
+  only the summary the app last synced and says so when that is stale.
+- Search across titles, notes, subtasks, and label names; due/priority/
+  label filters; Smart, due, priority, title, and newest sorting.
 - Reminders through a native Android bridge (AlarmManager + system
   notifications) with an in-app fallback. Inexact scheduling is used
   deliberately; see the guide for honest limits.

@@ -1,4 +1,4 @@
-/* TaskForge recurrence/scheduling benchmark by A.R.J. (Rust assessment input) */
+/* TaskForge recurrence/scheduling benchmark © A.R.J. (Rust assessment input) */
 import { createRequire } from "node:module";
 const Core = createRequire(import.meta.url)("../core.js");
 const tasks = [];

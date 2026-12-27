@@ -6,7 +6,7 @@ import android.content.Intent;
 
 /**
  * Re-arms persisted TaskForge reminders after a reboot or app update,
- * so reminders survive without opening the app first (H5). By A.R.J.
+ * so reminders survive without opening the app first (H5). © A.R.J.
  * Note: Android does not deliver BOOT_COMPLETED to force-stopped apps;
  * opening TaskForge once re-syncs everything from the task list.
  */

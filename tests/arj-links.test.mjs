@@ -1,4 +1,4 @@
-/* A.R.J links by A.R.J: menu-only. Quick-add + bottom nav already
+/* A.R.J links © A.R.J.: menu-only. Quick-add + bottom nav already
    fill the bottom of the screen, so no footer bar is stacked under
    them; the one icon set + copy line live in the drawer footer. */
 import test from "node:test";

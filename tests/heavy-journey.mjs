@@ -1,4 +1,4 @@
-/* TaskForge heavy real-usage journey test by A.R.J.
+/* TaskForge heavy real-usage journey test © A.R.J.
    Headless Chromium: create/edit/complete/recurring/projects/board/agenda/
    reminders/import/export/reload/offline, overlay Back behavior, focus
    trap, drawer inertness, and 2,000-task render caps. */

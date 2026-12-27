@@ -1,4 +1,4 @@
-/* TaskForge core logic by A.R.J. Pure, testable, no DOM.
+/* TaskForge core logic © A.R.J. Pure, testable, no DOM.
    Copyright (c) A.R.J. All rights reserved. */
 (function (root, factory) {
   "use strict";
@@ -12,6 +12,9 @@
   var PRIORITIES = ["none", "low", "medium", "high", "urgent"];
   var RECURRENCES = ["none", "daily", "weekly", "monthly", "yearly"];
   var MAX_TASKS = 5000, MAX_PROJECTS = 200, MAX_SUBTASKS = 100;
+  var MAX_LABELS = 100, MAX_LABELS_PER_TASK = 10, MAX_SAVED_FILTERS = 50;
+  var MAX_LABEL_NAME = 40;
+  var LABEL_COLORS = ["gold", "red", "amber", "crimson", "bronze"];
   var MAX_TITLE = 300, MAX_NOTES = 10000, MAX_NAME = 80;
   /* One backup size limit everywhere: import, export, and the native
      save bridge all refuse above this many characters (M14). */
@@ -169,6 +172,88 @@
     }
     return out;
   }
+  /* Labels/tags cut across projects: a task keeps label ids, the label
+     records live once in state.labels, so renaming/deleting is one
+     place and filters work in every project. */
+  function normalizeLabelName(v) {
+    return cleanText(typeof v === "string" ? v : "", MAX_LABEL_NAME)
+      .replace(/\s+/g, " ").trim().replace(/^@+/, "").trim();
+  }
+  function parseLabelNames(text) {
+    var out = [], seen = Object.create(null);
+    String(text == null ? "" : text).split(/[,;\n]/).forEach(function (part) {
+      var name = normalizeLabelName(part);
+      var key = name.toLowerCase();
+      if (name && !seen[key] && out.length < MAX_LABELS_PER_TASK) {
+        seen[key] = true; out.push(name);
+      }
+    });
+    return out;
+  }
+  function sanitizeLabel(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    var name = normalizeLabelName(raw.name);
+    if (!name || !isId(raw.id)) return null;
+    return { id: raw.id, name: name,
+      color: LABEL_COLORS.indexOf(raw.color) >= 0 ? raw.color : "gold" };
+  }
+  /* Resolve names to ids, creating missing labels in `labels` (mutated)
+     up to the cap. Returns ids plus how many names were capped away, so
+     callers never claim a label was kept when it was not. */
+  function ensureLabels(labels, names) {
+    var ids = [], capped = 0;
+    (names || []).forEach(function (rawName) {
+      var name = normalizeLabelName(rawName);
+      if (!name || ids.length >= MAX_LABELS_PER_TASK) return;
+      var found = null;
+      for (var i = 0; i < labels.length; i++)
+        if (labels[i].name.toLowerCase() === name.toLowerCase()) { found = labels[i]; break; }
+      if (!found) {
+        if (labels.length >= MAX_LABELS) { capped++; return; }
+        found = { id: uid("label"), name: name,
+          color: LABEL_COLORS[labels.length % LABEL_COLORS.length] };
+        labels.push(found);
+      }
+      if (ids.indexOf(found.id) < 0) ids.push(found.id);
+    });
+    return { ids: ids, capped: capped };
+  }
+  function sanitizeLabelIds(raw, labelIds, report) {
+    var out = [], seen = Object.create(null), dropped = 0;
+    if (Array.isArray(raw)) {
+      for (var i = 0; i < raw.length; i++) {
+        var id = raw[i];
+        if (isId(id) && !seen[id] && out.length < MAX_LABELS_PER_TASK &&
+            (!labelIds || Object.prototype.hasOwnProperty.call(labelIds, id))) {
+          seen[id] = true; out.push(id);
+        } else dropped++;
+      }
+    } else if (raw != null) dropped++;
+    if (report) report.labelRefsDropped += dropped;
+    return out;
+  }
+  /* Saved filters / smart lists: a named snapshot of the filter bar.
+     Every field is whitelisted; dangling project/label refs are
+     dropped, never kept pointing at nothing. */
+  function sanitizeSavedFilter(raw, projectIds, labelIds) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    var name = cleanText(raw.name, MAX_NAME).trim();
+    if (!name || !isId(raw.id)) return null;
+    var dues = ["all", "today", "overdue", "upcoming", "none"];
+    var sorts = ["smart", "due", "priority", "title", "created"];
+    return { id: raw.id, name: name,
+      query: cleanText(raw.query, 200).trim(),
+      projectId: (raw.projectId === "all" || (projectIds &&
+        Object.prototype.hasOwnProperty.call(projectIds, raw.projectId)))
+        ? raw.projectId : "all",
+      due: dues.indexOf(raw.due) >= 0 ? raw.due : "all",
+      priority: PRIORITIES.concat(["all"]).indexOf(raw.priority) >= 0
+        ? raw.priority : "all",
+      status: STATUSES.concat(["all"]).indexOf(raw.status) >= 0
+        ? raw.status : "all",
+      labelIds: sanitizeLabelIds(raw.labelIds, labelIds, null),
+      sort: sorts.indexOf(raw.sort) >= 0 ? raw.sort : "smart" };
+  }
   function sanitizeSubtask(raw, report) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     var title = cleanText(raw.title, MAX_TITLE).trim();
@@ -178,7 +263,7 @@
     return { id: isId(raw.id) ? raw.id : uid("sub"), title: title,
              done: raw.done === true };
   }
-  function sanitizeTask(raw, projectIds, report) {
+  function sanitizeTask(raw, projectIds, report, labelIds) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     var title = cleanText(raw.title, MAX_TITLE).trim();
     if (!title) return null;
@@ -219,6 +304,7 @@
       interval: Math.max(1, Math.min(365, Math.floor(raw.interval) || 1)),
       reminderMin: due ? reminder : -1,
       subtasks: subs,
+      labelIds: sanitizeLabelIds(raw.labelIds, labelIds, report),
       archived: raw.archived === true,
       /* Date key of the next occurrence already spawned from this task, so
          reopen + re-complete never duplicates it. "" = none spawned. */
@@ -246,6 +332,7 @@
   function defaultState() {
     return { version: VERSION,
       projects: [{ id: "inbox", name: "Inbox", color: "gold", archived: false }],
+      labels: [], savedFilters: [],
       tasks: [], completions: [],
       settings: { sort: "smart", reducedMotion: false, weekStart: 1 } };
   }
@@ -254,6 +341,8 @@
   function emptyReport() {
     return { tasksIn: 0, tasksKept: 0, tasksDropped: 0,
       projectsIn: 0, projectsKept: 0, projectsDropped: 0,
+      labelsIn: 0, labelsKept: 0, labelsDropped: 0, labelRefsDropped: 0,
+      savedFiltersIn: 0, savedFiltersKept: 0, savedFiltersDropped: 0,
       subtasksDropped: 0, completionsDropped: 0, truncated: 0 };
   }
   function sanitizeState(raw, report) {
@@ -274,17 +363,53 @@
       report.projectsDropped = report.projectsIn - report.projectsKept;
     }
     state.projects = projects;
+    var labels = [], labelSeen = Object.create(null),
+        labelNames = Object.create(null);
+    if (Array.isArray(raw.labels)) {
+      report.labelsIn = raw.labels.length;
+      for (var li = 0; li < raw.labels.length && labels.length < MAX_LABELS; li++) {
+        var lab = sanitizeLabel(raw.labels[li]);
+        /* Duplicate ids and case-insensitive duplicate names both drop:
+           two "Urgent" labels would make chips ambiguous. */
+        if (lab && !labelSeen[lab.id] && !labelNames[lab.name.toLowerCase()]) {
+          labelSeen[lab.id] = true;
+          labelNames[lab.name.toLowerCase()] = true;
+          labels.push(lab);
+        }
+      }
+      report.labelsKept = labels.length;
+      report.labelsDropped = report.labelsIn - report.labelsKept;
+    }
+    state.labels = labels;
     var tasks = [], taskSeen = Object.create(null);
     if (Array.isArray(raw.tasks)) {
       report.tasksIn = raw.tasks.length;
       for (var j = 0; j < raw.tasks.length && tasks.length < MAX_TASKS; j++) {
-        var t = sanitizeTask(raw.tasks[j], seen, report);
+        var t = sanitizeTask(raw.tasks[j], seen, report, labelSeen);
         if (t && !taskSeen[t.id]) { taskSeen[t.id] = true; tasks.push(t); }
       }
       report.tasksKept = tasks.length;
       report.tasksDropped = report.tasksIn - report.tasksKept;
     }
     state.tasks = tasks;
+    var savedFilters = [], filterSeen = Object.create(null),
+        filterNames = Object.create(null);
+    if (Array.isArray(raw.savedFilters)) {
+      report.savedFiltersIn = raw.savedFilters.length;
+      for (var fi = 0; fi < raw.savedFilters.length &&
+           savedFilters.length < MAX_SAVED_FILTERS; fi++) {
+        var sf = sanitizeSavedFilter(raw.savedFilters[fi], seen, labelSeen);
+        if (sf && !filterSeen[sf.id] && !filterNames[sf.name.toLowerCase()]) {
+          filterSeen[sf.id] = true;
+          filterNames[sf.name.toLowerCase()] = true;
+          savedFilters.push(sf);
+        }
+      }
+      report.savedFiltersKept = savedFilters.length;
+      report.savedFiltersDropped =
+        report.savedFiltersIn - report.savedFiltersKept;
+    }
+    state.savedFilters = savedFilters;
     if (Array.isArray(raw.completions)) {
       /* Keep the last 3660 valid entries, scanning from the end so a
          hostile multi-million-entry array is not fully validated. */
@@ -299,6 +424,8 @@
       var sorts = ["smart", "due", "priority", "title", "created"];
       if (sorts.indexOf(raw.settings.sort) >= 0) state.settings.sort = raw.settings.sort;
       state.settings.reducedMotion = raw.settings.reducedMotion === true;
+      if (raw.settings.weekStart === 0 || raw.settings.weekStart === 1)
+        state.settings.weekStart = raw.settings.weekStart;
     }
     return state;
   }
@@ -322,6 +449,9 @@
     if (report.projectsDropped) parts.push(report.projectsDropped + " project(s) dropped");
     if (report.subtasksDropped) parts.push(report.subtasksDropped + " subtask(s) dropped");
     if (report.completionsDropped) parts.push(report.completionsDropped + " streak day(s) dropped");
+    if (report.labelsDropped) parts.push(report.labelsDropped + " label(s) dropped");
+    if (report.labelRefsDropped) parts.push(report.labelRefsDropped + " label link(s) dropped");
+    if (report.savedFiltersDropped) parts.push(report.savedFiltersDropped + " saved filter(s) dropped");
     if (report.truncated) parts.push(report.truncated + " field(s) shortened to fit limits");
     return parts.join(", ");
   }
@@ -369,11 +499,21 @@
       if (opts.due === "overdue" && !(t.due && t.due < opts.todayKey && t.status !== "done")) return false;
       if (opts.due === "upcoming" && !(t.due && t.due > opts.todayKey)) return false;
       if (opts.due === "none" && t.due) return false;
+      var wantLabels = opts.labelIds && opts.labelIds.length ? opts.labelIds
+        : (opts.labelId && opts.labelId !== "all" ? [opts.labelId] : null);
+      if (wantLabels) {
+        var have = t.labelIds || [];
+        for (var li2 = 0; li2 < wantLabels.length; li2++)
+          if (have.indexOf(wantLabels[li2]) < 0) return false;
+      }
       if (q) {
         /* Part-wise match avoids concatenating up to 10 KB of notes per
            task on every search keystroke. */
         var hit = t.title.toLowerCase().indexOf(q) >= 0 ||
           t.notes.toLowerCase().indexOf(q) >= 0 ||
+          (opts.labelNamesById && (t.labelIds || []).some(function (id) {
+            var n = opts.labelNamesById[id];
+            return n && n.toLowerCase().indexOf(q) >= 0; })) ||
           t.subtasks.some(function (s) {
             return s.title.toLowerCase().indexOf(q) >= 0; });
         if (!hit) return false;
@@ -385,9 +525,18 @@
      Original, deliberately small and predictable; unparsed text stays title. */
   function parseQuickAdd(text, today) {
     var out = { title: "", priority: "none", projectName: "", due: "",
-                time: "", recurrence: "none", interval: 1 };
+                time: "", recurrence: "none", interval: 1, labelNames: [] };
     var s = " " + normalizeDigits(cleanText(text, MAX_TITLE)).trim() + " ";
     var m;
+    /* @Label tokens (up to the per-task cap) become labels; an email-like
+       "name@host" has no space before @ and stays in the title. */
+    s = s.replace(/\s@([\p{L}\p{N}_-]{1,40})(?=\s)/gu, function (whole, name) {
+      if (out.labelNames.length < MAX_LABELS_PER_TASK &&
+          !out.labelNames.some(function (n) {
+            return n.toLowerCase() === name.toLowerCase(); }))
+        out.labelNames.push(name);
+      return " ";
+    });
     if ((m = /\s#([\p{L}\p{N}_-]{1,40})\s/u.exec(s))) {
       out.projectName = m[1]; s = s.replace(m[0], " ");
     }
@@ -466,10 +615,86 @@
     d.setHours(+parts[0], +parts[1], 0, 0);
     return d.getTime() - task.reminderMin * 60000;
   }
+  function labelCounts(tasks) {
+    var counts = Object.create(null);
+    (tasks || []).forEach(function (t) {
+      if (t.archived || t.status === "done") return;
+      (t.labelIds || []).forEach(function (id) {
+        counts[id] = (counts[id] || 0) + 1;
+      });
+    });
+    return counts;
+  }
+  /* Month grid: 42 cells (6 weeks) starting on weekStart (0 Sun, 1 Mon),
+     each {key, day, inMonth, isToday}. Pure date math, local time. */
+  function calendarMonth(year, month, weekStart, todayKey) {
+    var first = new Date(year, month, 1);
+    var start = addDays(first, -((first.getDay() - (weekStart ? 1 : 0) + 7) % 7));
+    var cells = [];
+    for (var i = 0; i < 42; i++) {
+      var d = addDays(start, i), key = dateKey(d);
+      cells.push({ key: key, day: d.getDate(),
+        inMonth: d.getMonth() === month, isToday: key === todayKey });
+    }
+    return cells;
+  }
+  /* Bucket open tasks by day in [startKey,endKey], expanding recurrence.
+     Each entry is {task, occurrenceKey}; per-day lists are capped but
+     counts stay exact so "+N more" never lies. */
+  function calendarBuckets(tasks, startKey, endKey, capPerDay) {
+    var cap = capPerDay == null ? 4 : capPerDay;
+    var byDay = Object.create(null), counts = Object.create(null);
+    (tasks || []).forEach(function (t) {
+      if (t.archived || t.status === "done" || !t.due) return;
+      expandRecurrence(t.due, t.recurrence, t.interval, startKey, endKey, 62)
+        .forEach(function (key) {
+          counts[key] = (counts[key] || 0) + 1;
+          var bucket = byDay[key] || (byDay[key] = []);
+          if (bucket.length < cap) bucket.push({ task: t, occurrenceKey: key });
+        });
+    });
+    return { byDay: byDay, counts: counts };
+  }
+  /* Drag-reschedule math. Moving a recurring occurrence shifts the whole
+     series start by the same delta (the only honest single-task move);
+     returns {due, deltaDays, shiftsSeries} or null for invalid input /
+     a no-op / a year the sanitizer would reject. */
+  function rescheduleDue(task, occurrenceKey, targetKey) {
+    if (!task || !parseDateKey(task.due) || !parseDateKey(targetKey)) return null;
+    var occ = parseDateKey(occurrenceKey) ? occurrenceKey : task.due;
+    if (occ === targetKey) return null;
+    var delta = Math.round((parseDateKey(targetKey) - parseDateKey(occ)) / 86400000);
+    var due = dateKey(addDays(parseDateKey(task.due), delta));
+    if (!parseDateKey(due)) return null;
+    return { due: due, deltaDays: delta,
+      shiftsSeries: task.recurrence !== "none" && occ !== task.due };
+  }
+  /* Home-screen widget summary: today + overdue, open only, exact counts,
+     at most 5 rows, titles capped. The native widget renders exactly
+     this; it never invents rows when the app has not synced yet. */
+  function widgetSummary(tasks, todayKey) {
+    var open = (tasks || []).filter(function (t) {
+      return !t.archived && t.status !== "done" && t.due &&
+        t.due <= todayKey;
+    }).sort(function (a, b) {
+      if (a.due !== b.due) return a.due < b.due ? -1 : 1;
+      var pa = PRI_RANK[a.priority], pb = PRI_RANK[b.priority];
+      if (pa !== pb) return pa - pb;
+      return (a.time || "99:99") < (b.time || "99:99") ? -1 : 1;
+    });
+    var overdue = open.filter(function (t) { return t.due < todayKey; }).length;
+    return { date: todayKey, total: open.length, overdue: overdue,
+      dueToday: open.length - overdue,
+      items: open.slice(0, 5).map(function (t) {
+        return { id: t.id, title: cleanText(t.title, 80),
+          time: t.time || "", overdue: t.due < todayKey };
+      }) };
+  }
   /* Entitlement architecture: free is complete; Pro is a placeholder until
      A.R.J publishes a real checkout. Support uses the donate-page icon. */
   var ENTITLEMENTS = { free: ["tasks", "projects", "board", "agenda", "stats",
-    "recurrence", "reminders", "backup"], pro: [] };
+    "recurrence", "reminders", "backup", "labels", "smart-lists",
+    "calendar", "widget"], pro: [] };
   function hasEntitlement(plan, feature) {
     return ENTITLEMENTS.free.indexOf(feature) >= 0 ||
       (plan === "pro" && ENTITLEMENTS.pro.indexOf(feature) >= 0);
@@ -578,7 +803,14 @@
 
   return { VERSION: VERSION, STATUSES: STATUSES, PRIORITIES: PRIORITIES,
     RECURRENCES: RECURRENCES, MAX_TASKS: MAX_TASKS,
-    MAX_PROJECTS: MAX_PROJECTS, MAX_SUBTASKS: MAX_SUBTASKS, normalizeDigits: normalizeDigits,
+    MAX_PROJECTS: MAX_PROJECTS, MAX_SUBTASKS: MAX_SUBTASKS,
+    MAX_LABELS: MAX_LABELS, MAX_LABELS_PER_TASK: MAX_LABELS_PER_TASK,
+    MAX_SAVED_FILTERS: MAX_SAVED_FILTERS, LABEL_COLORS: LABEL_COLORS,
+    normalizeLabelName: normalizeLabelName, parseLabelNames: parseLabelNames,
+    sanitizeLabel: sanitizeLabel, ensureLabels: ensureLabels,
+    sanitizeSavedFilter: sanitizeSavedFilter, labelCounts: labelCounts,
+    calendarMonth: calendarMonth, calendarBuckets: calendarBuckets,
+    rescheduleDue: rescheduleDue, widgetSummary: widgetSummary, normalizeDigits: normalizeDigits,
     cleanText: cleanText, uid: uid, dateKey: dateKey, parseDateKey: parseDateKey,
     addDays: addDays, nextOccurrence: nextOccurrence,
     expandRecurrence: expandRecurrence, sanitizeTask: sanitizeTask,

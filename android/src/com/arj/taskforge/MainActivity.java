@@ -31,12 +31,15 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.OutputStream;
 import java.util.Map;
 import java.nio.charset.StandardCharsets;
 
 /**
- * TaskForge Android shell by A.R.J.
+ * TaskForge Android shell © A.R.J.
  *
  * Hardened shell (2026-12-16 lessons): predictive back, WebView lifecycle
  * teardown, file-chooser callback closed exactly once, state-restore
@@ -57,6 +60,7 @@ public class MainActivity extends Activity {
     private String pendingExport;
     private boolean askedNotificationPermission;
     private String pendingTaskId;
+    private boolean pendingQuickAdd;
     private boolean pageReady;
     private int backGeneration;
 
@@ -191,7 +195,14 @@ public class MainActivity extends Activity {
     /* Notification-tap navigation (H7): deliver the task id to the page
        once it is ready; queue it across cold start / page reload. */
     private void deliverPendingTask() {
-        if (!pageReady || web == null || pendingTaskId == null) return;
+        if (!pageReady || web == null) return;
+        if (pendingQuickAdd) {
+            pendingQuickAdd = false;
+            web.evaluateJavascript(
+                    "window.__taskforgeQuickAdd && window.__taskforgeQuickAdd()",
+                    null);
+        }
+        if (pendingTaskId == null) return;
         String id = pendingTaskId;
         pendingTaskId = null;
         if (!id.matches("[A-Za-z0-9_-]{1,64}")) return;
@@ -203,8 +214,11 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getStringExtra("taskId") != null) {
-            pendingTaskId = intent.getStringExtra("taskId");
+        if (intent != null) {
+            if (intent.getStringExtra("taskId") != null)
+                pendingTaskId = intent.getStringExtra("taskId");
+            if (intent.getBooleanExtra("quickAdd", false))
+                pendingQuickAdd = true;
             deliverPendingTask();
         }
     }
@@ -212,7 +226,10 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         ensureChannel(this);
-        if (getIntent() != null) pendingTaskId = getIntent().getStringExtra("taskId");
+        if (getIntent() != null) {
+            pendingTaskId = getIntent().getStringExtra("taskId");
+            pendingQuickAdd = getIntent().getBooleanExtra("quickAdd", false);
+        }
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(11, 11, 15));
         WebSettings s = web.getSettings();
@@ -409,6 +426,64 @@ public class MainActivity extends Activity {
             if (nm != null) nm.cancel(id, 1);
             removePersistedReminder(MainActivity.this, id);
             return true;
+        }
+
+        /* Home-screen widget summary from the page. Every field is
+           validated and capped here; the widget renders only this
+           stored summary and marks it stale after the day changes.
+           Returns true only when it was stored and widgets updated. */
+        @JavascriptInterface
+        public boolean updateWidget(String json) {
+            if (json == null || json.length() > 8192) return false;
+            try {
+                JSONObject root = new JSONObject(json);
+                String date = root.optString("date", "");
+                if (!date.matches("\\d{4}-\\d{2}-\\d{2}")) return false;
+                int total = Math.max(0, Math.min(5000, root.optInt("total", 0)));
+                int overdue = Math.max(0, Math.min(total, root.optInt("overdue", 0)));
+                int dueToday = Math.max(0, Math.min(total, root.optInt("dueToday", 0)));
+                JSONArray items = root.optJSONArray("items");
+                StringBuilder rows = new StringBuilder();
+                StringBuilder ids = new StringBuilder();
+                int count = items == null ? 0
+                        : Math.min(TodayWidgetProvider.MAX_ROWS, items.length());
+                for (int i = 0; i < count; i++) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item == null) continue;
+                    String title = item.optString("title", "")
+                            .replaceAll("[\\r\\n]+", " ").trim();
+                    if (title.isEmpty()) continue;
+                    if (title.length() > 80) title = title.substring(0, 80);
+                    String time = item.optString("time", "");
+                    String row = (item.optBoolean("overdue", false) ? "⚠ " : "• ")
+                            + (time.matches("\\d{2}:\\d{2}") ? time + "  " : "")
+                            + title;
+                    if (rows.length() > 0) { rows.append('\n'); ids.append('\n'); }
+                    rows.append(row);
+                    String taskId = item.optString("id", "");
+                    ids.append(taskId.matches("[A-Za-z0-9_-]{1,64}") ? taskId : "");
+                }
+                String subtitle = total == 0
+                        ? "Nothing due today. Well done."
+                        : dueToday + " due today"
+                                + (overdue > 0 ? " · " + overdue + " overdue" : "")
+                                + (total > count ? " · showing " + count + " of " + total : "");
+                getSharedPreferences(TodayWidgetProvider.PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("date", date)
+                        .putString("subtitle", subtitle)
+                        .putString("rows", rows.toString())
+                        .putString("ids", ids.toString())
+                        .apply();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        TodayWidgetProvider.renderAll(MainActivity.this);
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
         }
 
         /* Backup export through the system save picker. WebView cannot

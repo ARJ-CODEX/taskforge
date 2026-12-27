@@ -1,6 +1,6 @@
 # Research summary — TaskForge
 
-By A.R.J. Category and standards research, summarized generically.
+© A.R.J. Category and standards research, summarized generically.
 No external text, code, or branding is copied; the implementation is
 original. Findings were applied as noted.
 

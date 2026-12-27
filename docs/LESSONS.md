@@ -1,6 +1,6 @@
 # Lessons — TaskForge
 
-By A.R.J. Recorded for reuse in later apps.
+© A.R.J. Recorded for reuse in later apps.
 
 ## Android shell (from the 2026-12-16 crash lesson)
 

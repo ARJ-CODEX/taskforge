@@ -1,4 +1,4 @@
-/* Pre-dump hardening behavioral tests by A.R.J.
+/* Pre-dump hardening behavioral tests © A.R.J.
    Android export false-success matrix: native bridge outcome, honest
    cancel/failure, busy guard, Capacitor Filesystem+Share files:[uri]
    (never url), no-native-save honesty, browser fallback, lockfile and

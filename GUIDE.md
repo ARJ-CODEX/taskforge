@@ -1,16 +1,16 @@
 # TaskForge User Guide
 
-**Current version:** 1.0.3 (2026-12-26) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.3`)
+**Current version:** 1.0.5 (2026-12-27) · **Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/taskforge/releases) (tag `v1.0.5`)
 
-By A.R.J. FORGE brand. Android only, fully offline.
+FORGE brand. Android only, fully offline.
 
 ## Start in one minute
 
 Type a task in the box at the bottom and tap Add. That is all you need for your first task.
 
-Quick add understands plain English: 'Pay rent tomorrow 09:00 p1 #Home every month' sets the date, time, urgent priority, the Home project, and monthly recurrence in one line.
+Quick add understands plain English: 'Pay rent tomorrow 09:00 p1 #Home @bills every month' sets the date, time, urgent priority, the Home project, the bills label, and monthly recurrence in one line.
 
-Supported quick-add words: today, tomorrow, a date like 2026-12-31, a time like 09:00 or 2:30 pm, p1 (urgent) to p4 (low), #ProjectName, and every day / week / month / year (or every 2 weeks). Anything not understood stays in the title.
+Supported quick-add words: today, tomorrow, a date like 2026-12-31, a time like 09:00 or 2:30 pm, p1 (urgent) to p4 (low), #ProjectName, @label (several allowed), and every day / week / month / year (or every 2 weeks). Anything not understood stays in the title.
 
 ## Tasks
 
@@ -28,7 +28,17 @@ Deleting a project never deletes its tasks: they move to Inbox. Inbox itself can
 
 Use All projects to see everything together.
 
-## Views: List, Board, Agenda, Stats
+## Labels
+
+Labels (tags) cut across projects: one task can be in the Home project and carry @bills and @urgent. Add labels in the task editor as a comma-separated list, or with @label in quick add; new labels are created for you.
+
+Label chips above the list filter every view. Tap several chips to see only tasks carrying all of them; tap again to remove one, or Clear labels to reset. The menu shows each label with its open-task count. Menu → New / manage labels creates, renames, and deletes labels; deleting removes the label from every task and can be undone. Limits: 100 labels, 10 per task.
+
+## Smart lists (saved filters)
+
+The menu has built-in smart lists — Today, Overdue, Upcoming, No date, Urgent — each with a live count. To save your own, set search, project, due, priority, and label filters the way you want, tap the search icon, then 'Save as smart list' and name it. Saved smart lists stay live: matching tasks appear automatically. Delete one with its ✕ in the menu; deletion can be undone. Limit: 50 saved smart lists.
+
+## Views: List, Board, Agenda, Month, Stats
 
 List groups tasks into Overdue, Today, Upcoming, No date, and Done.
 
@@ -36,7 +46,15 @@ Board is a Kanban view with To do, Doing, and Done columns. Swipe sideways betwe
 
 Agenda shows the next 14 days day by day, including future occurrences of recurring tasks. Very long lists show the first entries with an exact count (for example 'Showing 30 of 2000'); search or filter to narrow them down. TaskForge holds up to 5,000 tasks and 200 projects.
 
+Month shows a full calendar month, including recurring occurrences. Drag a task to another day to reschedule it, or tap a task to select it and then tap the target day; tap a selected task again to edit it. Moving a recurring occurrence asks first, because it shifts the whole series. Every move can be undone from the message that appears. Days show up to four tasks plus an exact '+N more' count.
+
 Stats shows open, done, overdue, and due-today counts, your completion percentage, a daily completion streak, and the last 7 days.
+
+## Home-screen widget
+
+Long-press your home screen, choose Widgets, and add the TaskForge Today widget. It shows today's open tasks (up to five, with the exact total), the overdue count, and a + Add button that opens TaskForge with the quick-add box ready. Tapping a task in the widget opens that task.
+
+The widget shows the summary TaskForge last synced when you used the app. If a new day starts before you open TaskForge, the widget says 'Open TaskForge to refresh' instead of showing yesterday's tasks as today's.
 
 ## Priorities, dates, and recurrence
 
@@ -62,13 +80,13 @@ Reminders are restored automatically after your phone restarts, and tapping a re
 
 ## Search, filters, and sorting
 
-Tap the search icon (⌕) to search titles, notes, and subtasks, and to filter by due date and priority.
+Tap the search icon (⌕) to search titles, notes, subtasks, and label names, and to filter by due date and priority. Label chips above the list filter by label; 'Clear filters' resets everything, and 'Save as smart list' keeps the current combination.
 
 Sort by Smart, Due date, Priority, Title, or Newest. Your sort choice is remembered.
 
 ## Backup and restore
 
-Menu → Backup & restore exports one JSON file with all projects, tasks, and your streak history. Android opens the system save picker so you choose where the file goes. Keep it somewhere safe.
+Menu → Backup & restore exports one JSON file with all projects, labels, smart lists, tasks, and your streak history. Android opens the system save picker so you choose where the file goes. Keep it somewhere safe.
 
 Import replaces the current data after confirmation and keeps a safety copy of the data it replaced, so you can undo the import from the message that appears or later in Backup & restore. Imported files are checked field by field: unknown or unsafe content is dropped, sizes are capped, TaskForge tells you how much could not be kept, and a file that is not a TaskForge backup is rejected without touching your data. Deleting a task can also be undone from the message that appears.
 
@@ -100,7 +118,7 @@ Dates look wrong: confirm the due date and time in the task editor; TaskForge al
 
 ## About, Pro, and contributors
 
-TaskForge is a FORGE app by A.R.J. The free version is the complete task manager described in this guide.
+TaskForge is a FORGE app. The free version is the complete task manager described in this guide.
 
 No Pro checkout is configured yet, so the app does not pretend one exists. To support A.R.J, tap the coffee icon — it opens the official donate page.
 

@@ -1,4 +1,4 @@
-/* TaskForge browser smoke test by A.R.J.
+/* TaskForge browser smoke test © A.R.J.
    Headless Chromium: quick add, board, agenda, stats, editor, guide,
    backup export, overflow, console errors, screenshots. */
 import { createRequire } from "node:module";

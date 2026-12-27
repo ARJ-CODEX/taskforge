@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TaskForge icon by A.R.J. Clean flat 2D, no white/off-white anywhere,
+"""TaskForge icon © A.R.J. Clean flat 2D, no white/off-white anywhere,
 transparent outside the frame, glossy black only inside the frame,
 safe-zone inset so launchers never crop the artwork."""
 import pathlib

@@ -1,7 +1,7 @@
 {
   "name": "TaskForge",
   "short_name": "TaskForge",
-  "description": "Complete offline task manager by A.R.J.",
+  "description": "Complete offline task manager.",
   "lang": "en",
   "dir": "ltr",
   "start_url": "index.html",

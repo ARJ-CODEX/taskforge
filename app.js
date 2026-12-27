@@ -1,4 +1,4 @@
-/* TaskForge app by A.R.J. FORGE brand. Copyright (c) A.R.J. All rights reserved. */
+/* TaskForge app © A.R.J. FORGE brand. Copyright (c) A.R.J. All rights reserved. */
 (function () {
   "use strict";
   var Core = window.TaskForgeCore;
@@ -22,7 +22,9 @@
         var report = Core.emptyReport();
         var loaded = Core.sanitizeState(JSON.parse(raw), report);
         var dropped = report.tasksDropped + report.projectsDropped +
-          report.subtasksDropped + report.completionsDropped + report.truncated;
+          report.subtasksDropped + report.completionsDropped + report.truncated +
+          (report.labelsDropped || 0) + (report.labelRefsDropped || 0) +
+          (report.savedFiltersDropped || 0);
         if (dropped > 0) {
           try {
             if (localStorage.getItem(PRESERVED_KEY) !== raw)
@@ -48,14 +50,17 @@
     }
     var state = Core.defaultState();
     var today = Core.dateKey(new Date());
+    state.labels.push({ id: "getting-started", name: "Getting started", color: "gold" });
     state.projects.push({ id: "home", name: "Home", color: "red", archived: false });
     state.projects.push({ id: "work", name: "Work", color: "gold", archived: false });
     state.tasks = [
       Core.sanitizeTask({ id: "welcome-1", title: "Welcome to TaskForge — tap me to edit",
         notes: "Set a priority, due date, recurrence, reminder, and subtasks here.",
         projectId: "inbox", priority: "high", due: today, time: "09:00",
+        labelIds: ["getting-started"],
         subtasks: [{ id: "w1", title: "Try the Board view", done: false },
-                   { id: "w2", title: "Open the user guide", done: false }] }, { inbox: 1 }),
+                   { id: "w2", title: "Open the user guide", done: false }] },
+        { inbox: 1 }, null, { "getting-started": 1 }),
       Core.sanitizeTask({ id: "welcome-2", title: "Plan the week",
         projectId: "work", priority: "medium", due: Core.dateKey(Core.addDays(new Date(), 1)),
         recurrence: "weekly" }, { work: 1 }),
@@ -67,7 +72,10 @@
   var boot = load();
   var state = boot.state;
   var ui = { view: "list", projectId: "all", query: "", due: "all",
-             priority: "all", sort: state.settings.sort || "smart", archive: false };
+             priority: "all", status: "all", labelIds: [], smartId: "",
+             sort: state.settings.sort || "smart", archive: false,
+             calYear: new Date().getFullYear(), calMonth: new Date().getMonth(),
+             calSelected: null };
   var reminderTimer = null;
   var toastTimer = null;
   var searchTimer = null;
@@ -112,6 +120,19 @@
   /* Returns true only when the state really reached storage. A
      persistent banner (never overwritten by toasts) reports failure;
      callers must not show success when this returns false. */
+  /* Home-screen widget: push the exact today summary to the native
+     shell, which renders it in a real AppWidget. No bridge (browser
+     preview) is a silent no-op, never a claimed widget. */
+  var lastWidgetJson = "";
+  function syncWidget() {
+    try {
+      if (!window.TaskForgeNative || !window.TaskForgeNative.updateWidget) return;
+      var json = JSON.stringify(Core.widgetSummary(state.tasks, todayKey()));
+      if (json === lastWidgetJson) return;
+      if (window.TaskForgeNative.updateWidget(json) === true)
+        lastWidgetJson = json;
+    } catch (e) { /* widget is best-effort; tasks are already saved */ }
+  }
   function save() {
     var text;
     try { text = JSON.stringify(state); } catch (e) { text = null; }
@@ -129,6 +150,7 @@
     }
     hideStorageBanner();
     syncReminders();
+    syncWidget();
     return true;
   }
   function snapshot() { return JSON.stringify(state); }
@@ -181,10 +203,16 @@
     return state.projects.filter(function (p) { return p.id === id; })[0] || state.projects[0];
   }
   function todayKey() { return Core.dateKey(new Date()); }
+  function labelById(id) {
+    return (state.labels || []).filter(function (l) { return l.id === id; })[0] || null;
+  }
   function visibleTasks() {
+    var names = Object.create(null);
+    (state.labels || []).forEach(function (l) { names[l.id] = l.name; });
     var list = Core.filterTasks(state.tasks, { archived: ui.archive,
       projectId: ui.projectId, query: ui.query, due: ui.due,
-      priority: ui.priority, todayKey: todayKey() });
+      priority: ui.priority, status: ui.status, labelIds: ui.labelIds,
+      labelNamesById: names, todayKey: todayKey() });
     return list.sort(function (a, b) { return Core.compareTasks(a, b, ui.sort, todayKey()); });
   }
 
@@ -270,6 +298,11 @@
       ' dot-sm"></span> ' +
       esc(projectById(t.projectId).name) + "</span>";
     if (t.reminderMin >= 0) chips += '<span class="chip">🔔 Reminder</span>';
+    (t.labelIds || []).forEach(function (id) {
+      var lab = labelById(id);
+      if (lab) chips += '<span class="chip label-chip-static"><span class="dot dot-' +
+        lab.color + ' dot-sm"></span> @' + esc(lab.name) + "</span>";
+    });
     var progress = t.subtasks.length
       ? '<div class="progress" aria-hidden="true"><i data-w="' +
         Math.round(doneSubs * 100 / t.subtasks.length) + '"></i></div>' +
@@ -382,6 +415,66 @@
     return (any ? "" : emptyState("▤", "A clear two weeks",
       "Give a task a due date and it will appear in the agenda.")) + html;
   }
+  function renderCalendar() {
+    var cells = Core.calendarMonth(ui.calYear, ui.calMonth,
+      state.settings.weekStart, todayKey());
+    var startKey = cells[0].key, endKey = cells[41].key;
+    /* Calendar respects project/label/search/priority filters but not
+       the due filter (the month itself is the date filter). */
+    var names = Object.create(null);
+    (state.labels || []).forEach(function (l) { names[l.id] = l.name; });
+    var tasks = Core.filterTasks(state.tasks, { archived: false,
+      projectId: ui.projectId, query: ui.query, priority: ui.priority,
+      status: ui.status, labelIds: ui.labelIds, labelNamesById: names,
+      todayKey: todayKey() });
+    var buckets = Core.calendarBuckets(tasks, startKey, endKey, 4);
+    var title = new Date(ui.calYear, ui.calMonth, 1).toLocaleDateString(
+      "en-US", { month: "long", year: "numeric" });
+    var dow = state.settings.weekStart
+      ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+      : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    var sel = ui.calSelected;
+    var html = '<div class="cal-head">' +
+      '<button type="button" class="small-btn" data-cal-nav="-1" aria-label="Previous month">‹</button>' +
+      "<h2>" + esc(title) + "</h2>" +
+      '<button type="button" class="small-btn" data-cal-nav="0">Today</button>' +
+      '<button type="button" class="small-btn" data-cal-nav="1" aria-label="Next month">›</button></div>' +
+      '<div class="cal-dow" aria-hidden="true">' +
+      dow.map(function (d) { return "<span>" + d + "</span>"; }).join("") + "</div>" +
+      '<div class="cal-grid" role="grid" aria-label="' + esc(title) + '">';
+    html += cells.map(function (cell) {
+      var items = buckets.byDay[cell.key] || [];
+      var total = buckets.counts[cell.key] || 0;
+      var label = Core.parseDateKey(cell.key).toLocaleDateString("en-US",
+        { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+      return '<div class="cal-day' + (cell.inMonth ? "" : " out") +
+        (cell.isToday ? " today" : "") + '" data-cal-day="' + cell.key +
+        '" role="gridcell" aria-label="' + esc(label) + ", " + total +
+        ' task(s)">' +
+        '<span class="cal-day-num">' + cell.day + "</span>" +
+        items.map(function (entry) {
+          var t = entry.task;
+          var selected = sel && sel.id === t.id &&
+            sel.occurrenceKey === entry.occurrenceKey;
+          return '<button type="button" class="cal-task pri-' + t.priority +
+            (selected ? " selected" : "") + '" data-cal-task="' + t.id +
+            '" data-cal-occ="' + entry.occurrenceKey +
+            '" aria-pressed="' + !!selected + '" aria-label="' +
+            esc(t.title) + ", " + esc(label) +
+            '. Activate to select, then activate a day to move it; activate again to edit.">' +
+            esc(t.title) + "</button>";
+        }).join("") +
+        (total > items.length
+          ? '<span class="cal-more">+' + (total - items.length) + " more</span>" : "") +
+        "</div>";
+    }).join("");
+    html += "</div>";
+    html += '<p class="cal-hint">' + (sel
+      ? "Selected for moving. Tap a day to reschedule it there, or tap the task again to edit it."
+      : "Drag a task to another day to reschedule it, or tap a task to select it and then tap the target day. Tap a selected task again to edit it.") +
+      "</p>";
+    return html;
+  }
   function renderStats() {
     var s = Core.computeStats(state, new Date());
     var circ = 2 * Math.PI * 52;
@@ -422,9 +515,90 @@
         esc(p.name) + '<span class="count">' + n + "</span></button>";
     }).join("");
   }
+  var BUILTIN_SMART = [
+    { id: "builtin-today", name: "Today", query: "", projectId: "all",
+      due: "today", priority: "all", status: "all", labelIds: [], sort: "smart" },
+    { id: "builtin-overdue", name: "Overdue", query: "", projectId: "all",
+      due: "overdue", priority: "all", status: "all", labelIds: [], sort: "smart" },
+    { id: "builtin-upcoming", name: "Upcoming", query: "", projectId: "all",
+      due: "upcoming", priority: "all", status: "all", labelIds: [], sort: "due" },
+    { id: "builtin-nodate", name: "No date", query: "", projectId: "all",
+      due: "none", priority: "all", status: "all", labelIds: [], sort: "smart" },
+    { id: "builtin-urgent", name: "Urgent", query: "", projectId: "all",
+      due: "all", priority: "urgent", status: "all", labelIds: [], sort: "smart" }
+  ];
+  function smartCount(f) {
+    var names = Object.create(null);
+    (state.labels || []).forEach(function (l) { names[l.id] = l.name; });
+    return Core.filterTasks(state.tasks, { archived: false,
+      projectId: f.projectId, query: f.query, due: f.due,
+      priority: f.priority, status: f.status, labelIds: f.labelIds,
+      labelNamesById: names, todayKey: todayKey() })
+      .filter(function (t) { return t.status !== "done"; }).length;
+  }
+  function renderSmartAndLabels() {
+    var smartEl = $("#smartList"), labelEl = $("#labelList"),
+        barEl = $("#labelBar");
+    if (smartEl) {
+      var rows = BUILTIN_SMART.map(function (f) {
+        return '<button type="button" class="project-btn' +
+          (ui.smartId === f.id && !ui.archive ? " active" : "") +
+          '" data-smart="' + f.id + '" aria-pressed="' +
+          (ui.smartId === f.id && !ui.archive) + '"><span aria-hidden="true">★</span>' +
+          esc(f.name) + '<span class="count">' + smartCount(f) + "</span></button>";
+      });
+      (state.savedFilters || []).forEach(function (f) {
+        rows.push('<div class="sub-row"><button type="button" class="project-btn' +
+          (ui.smartId === f.id && !ui.archive ? " active" : "") +
+          '" data-smart="' + f.id + '" aria-pressed="' +
+          (ui.smartId === f.id && !ui.archive) + '"><span aria-hidden="true">★</span>' +
+          esc(f.name) + '<span class="count">' + smartCount(f) + "</span></button>" +
+          '<button type="button" class="small-btn" data-del-smart="' + f.id +
+          '" aria-label="Delete smart list ' + esc(f.name) + '">✕</button></div>');
+      });
+      smartEl.innerHTML = rows.join("");
+    }
+    var counts = Core.labelCounts(state.tasks);
+    if (labelEl) {
+      labelEl.innerHTML = (state.labels || []).length
+        ? state.labels.map(function (l) {
+            var active = ui.labelIds.indexOf(l.id) >= 0;
+            return '<button type="button" class="project-btn' +
+              (active ? " active" : "") + '" data-label="' + l.id +
+              '" aria-pressed="' + active + '"><span class="dot dot-' +
+              l.color + '"></span>@' + esc(l.name) +
+              '<span class="count">' + (counts[l.id] || 0) + "</span></button>";
+          }).join("")
+        : '<p class="foot-note">No labels yet. Add @label in quick add or in a task.</p>';
+    }
+    if (barEl) {
+      var has = (state.labels || []).length > 0;
+      barEl.hidden = !has;
+      barEl.innerHTML = has ? state.labels.map(function (l) {
+        var active = ui.labelIds.indexOf(l.id) >= 0;
+        return '<button type="button" class="label-chip' +
+          (active ? " active" : "") + '" data-label="' + l.id +
+          '" aria-pressed="' + active + '"><span class="dot dot-' + l.color +
+          ' dot-sm"></span>@' + esc(l.name) +
+          '<span class="count">' + (counts[l.id] || 0) + "</span></button>";
+      }).join("") + (ui.labelIds.length
+        ? '<button type="button" class="label-chip" data-clear-labels="1">Clear labels ✕</button>'
+        : "") : "";
+    }
+  }
   function render() {
     var tasks = visibleTasks();
-    var titles = { list: "List", board: "Board", agenda: "Agenda", stats: "Stats" };
+    /* Prune filter refs a multi-tab change or import removed, so a
+       stale label/smart filter never silently hides everything. */
+    ui.labelIds = ui.labelIds.filter(function (id) { return !!labelById(id); });
+    if (ui.smartId && ui.smartId.indexOf("builtin-") !== 0 &&
+        !(state.savedFilters || []).some(function (f) { return f.id === ui.smartId; }))
+      ui.smartId = "";
+    if (ui.projectId !== "all" &&
+        !state.projects.some(function (p) { return p.id === ui.projectId; }))
+      ui.projectId = "all";
+    var titles = { list: "List", board: "Board", agenda: "Agenda",
+      calendar: "Month", stats: "Stats" };
     $("#viewTitle").textContent = ui.archive ? "Archive"
       : (ui.projectId === "all" ? titles[ui.view] : projectById(ui.projectId).name);
     var stats = Core.computeStats(state, new Date());
@@ -439,6 +613,7 @@
     var html = ui.archive ? renderList(tasks)
       : ui.view === "board" ? renderBoard(tasks)
       : ui.view === "agenda" ? renderAgenda(tasks)
+      : ui.view === "calendar" ? renderCalendar()
       : ui.view === "stats" ? renderStats()
       : renderList(tasks);
     var view = $("#view");
@@ -446,6 +621,7 @@
     $$("[data-w]", view).forEach(function (el) { el.style.width = el.dataset.w + "%"; });
     $$("[data-h]", view).forEach(function (el) { el.style.height = el.dataset.h + "px"; });
     renderProjects();
+    renderSmartAndLabels();
   }
 
   /* ---------- Sheets (editor / guide / backup / about / confirm) ---------- */
@@ -602,6 +778,12 @@
         '" placeholder="What needs doing?"></label>' +
       '<label class="field">Notes<textarea id="fNotes" maxlength="10000" placeholder="Details, links, context…">' +
         esc(t.notes) + "</textarea></label>" +
+      '<label class="field">Labels (comma separated, work across projects)' +
+        '<input id="fLabels" maxlength="410" value="' +
+        esc((t.labelIds || []).map(function (id) {
+          var l = labelById(id); return l ? l.name : "";
+        }).filter(Boolean).join(", ")) +
+        '" placeholder="e.g. bills, urgent, home"></label>' +
       '<div class="field-row"><label class="field">Project<select id="fProject">' +
         state.projects.map(function (p) {
           return '<option value="' + p.id + '"' + (p.id === t.projectId ? " selected" : "") + ">" + esc(p.name) + "</option>";
@@ -650,6 +832,7 @@
         $("#fPriority", sheet).value, $("#fReminder", sheet).value,
         $("#fDue", sheet).value, $("#fTime", sheet).value,
         $("#fRecurrence", sheet).value, $("#fInterval", sheet).value,
+        $("#fLabels", sheet).value,
         $("#fSub", sheet).value, subs]);
     }
     var initialForm = formSnapshot();
@@ -686,6 +869,7 @@
       subs.push({ id: Core.uid("sub"), title: v, done: false });
       $("#fSub", sheet).value = ""; refreshSubs();
     });
+    var editorLabels = null, editorLabelCapped = 0;
     function collect() {
       var title = $("#fTitle", sheet).value.trim();
       if (!title) { toast("Give the task a title."); $("#fTitle", sheet).focus(); return null; }
@@ -693,6 +877,15 @@
       if (reminderMin >= 0 && !$("#fDue", sheet).value) {
         toast("Reminders need a due date."); return null;
       }
+      /* New labels are created on a clone; they only enter real state
+         together with the task save, so a cancelled/failed save never
+         leaves orphan labels behind. */
+      editorLabels = JSON.parse(JSON.stringify(state.labels || []));
+      var ensured = Core.ensureLabels(editorLabels,
+        Core.parseLabelNames($("#fLabels", sheet).value));
+      editorLabelCapped = ensured.capped;
+      var labelIdMap = Object.create(null);
+      editorLabels.forEach(function (l) { labelIdMap[l.id] = true; });
       var ids = Object.create(null);
       state.projects.forEach(function (p) { ids[p.id] = true; });
       var clean = Core.sanitizeTask({
@@ -703,11 +896,11 @@
         recurrence: $("#fRecurrence", sheet).value,
         interval: parseInt(Core.normalizeDigits($("#fInterval", sheet).value), 10),
         reminderMin: reminderMin,
-        subtasks: subs, archived: t.archived,
+        subtasks: subs, labelIds: ensured.ids, archived: t.archived,
         nextSpawnedFor: t.nextSpawnedFor || "",
         spawnedFrom: t.spawnedFrom || "",
         createdAt: t.createdAt, completedAt: t.completedAt, order: t.order
-      }, ids);
+      }, ids, null, labelIdMap);
       /* Changing the recurrence rule re-arms next-occurrence spawning. */
       if (!isNew && (clean.due !== t.due || clean.recurrence !== t.recurrence ||
           clean.interval !== t.interval)) clean.nextSpawnedFor = "";
@@ -721,12 +914,16 @@
       var clean = collect();
       if (!clean) return;
       var prev = snapshot();
+      if (editorLabels) state.labels = editorLabels;
       var was = isNew ? "todo" : t.status;
       if (isNew) state.tasks.push(clean);
       else state.tasks = state.tasks.map(function (x) { return x.id === t.id ? clean : x; });
       var msg = clean.status !== was
         ? applyStatusChange(clean, was)
         : (isNew ? "Task added." : "Task saved.");
+      if (editorLabelCapped)
+        msg += " Label limit reached; " + editorLabelCapped +
+          " label(s) were not added.";
       /* On storage failure the editor stays open with edits intact and
          state rolls back; no success toast (C2). */
       if (commit(prev, msg)) { closeSheet(); render(); }
@@ -746,6 +943,7 @@
       }
       function applyClean(clean) {
         if (!clean) return t;
+        if (editorLabels) state.labels = editorLabels;
         var was = t.status;
         state.tasks = state.tasks.map(function (x) { return x.id === t.id ? clean : x; });
         if (clean.status !== was) applyStatusChange(clean, was);
@@ -789,6 +987,190 @@
     }
   }
 
+  function syncFilterControls() {
+    $("#searchInput").value = ui.query;
+    $("#dueFilter").value = ui.due;
+    $("#priFilter").value = ui.priority;
+    $("#sortSelect").value = ui.sort;
+  }
+  function applySmartFilter(f) {
+    ui.query = f.query || ""; ui.projectId = f.projectId || "all";
+    ui.due = f.due || "all"; ui.priority = f.priority || "all";
+    ui.status = f.status || "all";
+    ui.labelIds = (f.labelIds || []).filter(function (id) {
+      return !!labelById(id); });
+    ui.sort = f.sort || "smart";
+    state.settings.sort = ui.sort;
+    ui.smartId = f.id; ui.archive = false;
+    if (ui.view === "stats") ui.view = "list";
+    syncFilterControls();
+  }
+  function clearAllFilters() {
+    ui.query = ""; ui.due = "all"; ui.priority = "all";
+    ui.status = "all"; ui.labelIds = []; ui.smartId = "";
+    ui.projectId = "all"; ui.archive = false;
+    syncFilterControls();
+  }
+  function saveFilterSheet() {
+    var sheet = openSheet("Save smart list",
+      "<p>Saves the current search, project, due, priority, status, " +
+      "labels, and sort as a smart list in the menu. It stays live: " +
+      "tasks matching it appear automatically.</p>" +
+      '<label class="field">Name<input id="sfName" maxlength="80" ' +
+      'placeholder="e.g. Bills this week"></label>' +
+      '<div class="sheet-actions">' +
+      '<button type="button" class="ghost-btn" data-close>Cancel</button>' +
+      '<button type="button" class="primary-btn" id="saveSmart">Save smart list</button></div>');
+    $("#saveSmart", sheet).addEventListener("click", function () {
+      var name = $("#sfName", sheet).value.trim();
+      if (!name) { toast("Give the smart list a name."); return; }
+      if ((state.savedFilters || []).some(function (f) {
+          return f.name.toLowerCase() === name.toLowerCase(); }) ||
+          BUILTIN_SMART.some(function (f) {
+            return f.name.toLowerCase() === name.toLowerCase(); })) {
+        toast("A smart list with that name already exists."); return;
+      }
+      if ((state.savedFilters || []).length >= Core.MAX_SAVED_FILTERS) {
+        toast("Smart list limit reached (" + Core.MAX_SAVED_FILTERS + ").");
+        return;
+      }
+      var prev = snapshot();
+      var f = { id: Core.uid("filter"), name: name, query: ui.query,
+        projectId: ui.projectId, due: ui.due, priority: ui.priority,
+        status: ui.status, labelIds: ui.labelIds.slice(), sort: ui.sort };
+      state.savedFilters = (state.savedFilters || []).concat([f]);
+      if (commit(prev, "Smart list saved.")) {
+        ui.smartId = f.id;
+        closeSheet(); render();
+      }
+    });
+  }
+  function deleteSmartFilter(id) {
+    var f = (state.savedFilters || []).filter(function (x) {
+      return x.id === id; })[0];
+    if (!f) return;
+    confirmSheet("Delete smart list?",
+      "\u201c" + f.name + "\u201d will be deleted. Tasks are not affected.",
+      "Delete", function () {
+        var prev = snapshot();
+        var index = state.savedFilters.indexOf(f);
+        state.savedFilters = state.savedFilters.filter(function (x) {
+          return x.id !== id; });
+        if (ui.smartId === id) ui.smartId = "";
+        if (commit(prev, "Smart list deleted.", "Undo", function () {
+          var beforeUndo = snapshot();
+          state.savedFilters.splice(Math.min(index, state.savedFilters.length), 0, f);
+          if (commit(beforeUndo, "Smart list restored.")) render();
+        })) render();
+      });
+  }
+  function labelManager() {
+    var counts = Core.labelCounts(state.tasks);
+    var sheet = openSheet("Labels",
+      "<p>Labels cut across projects. Tap label chips above the list " +
+      "to filter; select several to require all of them.</p>" +
+      '<label class="field">New label<input id="lName" maxlength="40" ' +
+      'placeholder="e.g. bills"></label>' +
+      '<label class="field">Color<select id="lColor">' +
+      [["gold", "Gold"], ["red", "Vivid red"], ["amber", "Amber"],
+       ["crimson", "Crimson"], ["bronze", "Bronze"]]
+        .map(function (o) {
+          return '<option value="' + o[0] + '">' + o[1] + "</option>";
+        }).join("") + "</select></label>" +
+      '<div class="sheet-actions">' +
+      '<button type="button" class="ghost-btn" data-close>Close</button>' +
+      '<button type="button" class="primary-btn" id="saveLabel">Create label</button></div>' +
+      '<h3 class="gold-h">Your labels</h3>' +
+      ((state.labels || []).length ? state.labels.map(function (l) {
+        return '<div class="sub-row"><span class="dot dot-' + l.color +
+          '"></span><span>@' + esc(l.name) + " (" + (counts[l.id] || 0) +
+          ' open)</span><button type="button" class="small-btn" ' +
+          'data-rename-label="' + l.id + '">Rename</button>' +
+          '<button type="button" class="small-btn" data-del-label="' + l.id +
+          '">Delete</button></div>';
+      }).join("") : '<p class="foot-note">No labels yet.</p>'));
+    $("#saveLabel", sheet).addEventListener("click", function () {
+      var name = Core.normalizeLabelName($("#lName", sheet).value);
+      if (!name) { toast("Give the label a name."); return; }
+      if ((state.labels || []).some(function (l) {
+          return l.name.toLowerCase() === name.toLowerCase(); })) {
+        toast("That label already exists."); return;
+      }
+      if ((state.labels || []).length >= Core.MAX_LABELS) {
+        toast("Label limit reached (" + Core.MAX_LABELS + ")."); return;
+      }
+      var prev = snapshot();
+      state.labels = (state.labels || []).concat([{ id: Core.uid("label"),
+        name: name, color: $("#lColor", sheet).value }]);
+      if (commit(prev, "Label created.")) { render(); labelManager(); }
+    });
+    $$("[data-del-label]", sheet).forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var lab = labelById(btn.dataset.delLabel);
+        if (!lab) return;
+        confirmSheet("Delete label?",
+          "@" + lab.name + " will be removed from every task. " +
+          "Tasks themselves are not deleted.",
+          "Delete label", function () {
+            var prev = snapshot();
+            var affected = [];
+            var filterLinks = (state.savedFilters || []).map(function (f) {
+              return { id: f.id, labelIds: (f.labelIds || []).slice() }; });
+            state.tasks.forEach(function (t) {
+              if ((t.labelIds || []).indexOf(lab.id) >= 0) {
+                affected.push(t.id);
+                t.labelIds = t.labelIds.filter(function (x) {
+                  return x !== lab.id; });
+              }
+            });
+            state.labels = state.labels.filter(function (x) {
+              return x.id !== lab.id; });
+            ui.labelIds = ui.labelIds.filter(function (x) {
+              return x !== lab.id; });
+            (state.savedFilters || []).forEach(function (f) {
+              f.labelIds = (f.labelIds || []).filter(function (x) {
+                return x !== lab.id; });
+            });
+            if (commit(prev, "Label deleted.", "Undo", function () {
+              var beforeUndo = snapshot();
+              state.labels.push(lab);
+              state.tasks.forEach(function (t) {
+                if (affected.indexOf(t.id) >= 0 &&
+                    (t.labelIds || []).indexOf(lab.id) < 0)
+                  t.labelIds = (t.labelIds || []).concat([lab.id]);
+              });
+              (state.savedFilters || []).forEach(function (f) {
+                var saved = filterLinks.filter(function (x) {
+                  return x.id === f.id; })[0];
+                if (saved) f.labelIds = saved.labelIds;
+              });
+              if (commit(beforeUndo, "Label restored.")) render();
+            })) { render(); labelManager(); }
+          });
+      });
+    });
+    $$("[data-rename-label]", sheet).forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var lab = labelById(btn.dataset.renameLabel);
+        if (!lab) return;
+        var typed = $("#lName", sheet).value;
+        var name = Core.normalizeLabelName(typed);
+        if (!name) {
+          toast("Type the new name in the New label box, then tap Rename.");
+          $("#lName", sheet).focus();
+          return;
+        }
+        if (state.labels.some(function (l) {
+            return l.id !== lab.id &&
+              l.name.toLowerCase() === name.toLowerCase(); })) {
+          toast("That label already exists."); return;
+        }
+        var prev = snapshot();
+        lab.name = name;
+        if (commit(prev, "Label renamed.")) { render(); labelManager(); }
+      });
+    });
+  }
   function projectEditor() {
     var sheet = openSheet("New project",
       '<label class="field">Name<input id="pName" maxlength="80" placeholder="e.g. Home, Work, Study"></label>' +
@@ -850,8 +1232,9 @@
   }
   function aboutSheet() {
     openSheet("About & Pro",
-      '<p><strong class="gold-h">TaskForge</strong> is a FORGE app by A.R.J — ' +
-      "projects, board, agenda, recurrence, reminders, stats, and backup, fully offline.</p>" +
+      '<p><strong class="gold-h">TaskForge</strong> is a FORGE app — ' +
+      "projects, labels, smart lists, board, agenda, month calendar, " +
+      "home-screen widget, recurrence, reminders, stats, and backup, fully offline.</p>" +
       "<p>The free version is complete: every feature in the user guide is included.</p>" +
       "<p>No Pro checkout is configured yet, so TaskForge does not pretend one exists. " +
       "To support A.R.J, tap the coffee icon — it opens the official donate page.</p>" +
@@ -880,7 +1263,7 @@
     var preserved = storedCopy(PRESERVED_KEY) || storedCopy(CORRUPT_KEY);
     var preimport = storedCopy(PREIMPORT_KEY);
     var sheet = openSheet("Backup & restore",
-      "<p>Export one JSON file with all projects, tasks, and streak history. " +
+      "<p>Export one JSON file with all projects, labels, smart lists, tasks, and streak history. " +
       "Import replaces current data after confirmation, keeps a safety copy " +
       "of the data it replaces, and validates every field.</p>" +
       '<div class="sheet-actions"><button type="button" class="primary-btn" id="exportBtn">Export backup</button>' +
@@ -944,7 +1327,9 @@
             var prev = snapshot();
             state = restored;
             ui.projectId = "all"; ui.archive = false; ui.sort = state.settings.sort;
-            $("#sortSelect").value = ui.sort;
+            ui.query = ""; ui.due = "all"; ui.priority = "all";
+            ui.status = "all"; ui.labelIds = []; ui.smartId = "";
+            ui.calSelected = null; syncFilterControls();
             if (commit(prev, "Preserved copy restored." +
                 (summary ? " (" + summary + ")" : ""))) {
               if (!summary) {
@@ -974,7 +1359,9 @@
     var prev = snapshot();
     state = restored;
     ui.projectId = "all"; ui.archive = false; ui.sort = state.settings.sort;
-    $("#sortSelect").value = ui.sort;
+    ui.query = ""; ui.due = "all"; ui.priority = "all";
+    ui.status = "all"; ui.labelIds = []; ui.smartId = "";
+    ui.calSelected = null; syncFilterControls();
     if (commit(prev, "Import undone. Previous data restored.")) {
       try { localStorage.removeItem(PREIMPORT_KEY); } catch (e) { /* ignore */ }
       closeSheet(); render();
@@ -1015,7 +1402,9 @@
           }).map(function (t) { return t.id; });
           state = imported;
           ui.projectId = "all"; ui.archive = false; ui.sort = state.settings.sort;
-          $("#sortSelect").value = ui.sort;
+          ui.query = ""; ui.due = "all"; ui.priority = "all";
+          ui.status = "all"; ui.labelIds = []; ui.smartId = "";
+          ui.calSelected = null; syncFilterControls();
           var msg = "Backup imported." + (summary ? " (" + summary + ")" : "") +
             (safetyKept ? "" : " Safety copy could not be stored; undo works until the app closes.");
           if (commit(prev, msg, "Undo import", function () { undoImport(prev); })) {
@@ -1113,7 +1502,80 @@
       render();
     }
   }
+  function rescheduleTask(id, occurrenceKey, targetKey) {
+    var t = state.tasks.filter(function (x) { return x.id === id; })[0];
+    if (!t) return false;
+    var move = Core.rescheduleDue(t, occurrenceKey, targetKey);
+    if (!move) { ui.calSelected = null; render(); return false; }
+    function doMove() {
+      var prev = snapshot();
+      var oldDue = t.due, oldSpawned = t.nextSpawnedFor;
+      t.due = move.due;
+      t.nextSpawnedFor = "";
+      var label = Core.formatDue(t);
+      var ok = commit(prev, "Moved to " + label + ".", "Undo", function () {
+        var beforeUndo = snapshot();
+        var cur = state.tasks.filter(function (x) { return x.id === id; })[0];
+        if (!cur) return;
+        cur.due = oldDue; cur.nextSpawnedFor = oldSpawned;
+        if (commit(beforeUndo, "Move undone.")) render();
+      });
+      ui.calSelected = null;
+      if (ok) render();
+      return ok;
+    }
+    if (move.shiftsSeries) {
+      confirmSheet("Move whole series?",
+        "\u201c" + t.title + "\u201d repeats. Moving this occurrence shifts " +
+        "every occurrence by " + Math.abs(move.deltaDays) + " day(s).",
+        "Move series", doMove,
+        { onCancel: function () { render(); } });
+      return true;
+    }
+    return doMove();
+  }
+  var suppressCalClick = false;
   $("#view").addEventListener("click", function (e) {
+    var calNav = e.target.closest("[data-cal-nav]");
+    if (calNav) {
+      var delta = parseInt(calNav.dataset.calNav, 10);
+      if (delta === 0) {
+        ui.calYear = new Date().getFullYear();
+        ui.calMonth = new Date().getMonth();
+      } else {
+        var d = new Date(ui.calYear, ui.calMonth + delta, 1);
+        /* Keep month keys in YYYY-MM-DD range the core can parse. */
+        if (d.getFullYear() < 1 || d.getFullYear() > 9998) return;
+        ui.calYear = d.getFullYear(); ui.calMonth = d.getMonth();
+      }
+      ui.calSelected = null;
+      render();
+      return;
+    }
+    var calTask = e.target.closest("[data-cal-task]");
+    if (calTask) {
+      if (suppressCalClick) { suppressCalClick = false; return; }
+      var sel = ui.calSelected;
+      if (sel && sel.id === calTask.dataset.calTask &&
+          sel.occurrenceKey === calTask.dataset.calOcc) {
+        ui.calSelected = null;
+        var task = state.tasks.filter(function (x) {
+          return x.id === calTask.dataset.calTask; })[0];
+        render();
+        if (task) taskEditor(task);
+      } else {
+        ui.calSelected = { id: calTask.dataset.calTask,
+          occurrenceKey: calTask.dataset.calOcc };
+        render();
+      }
+      return;
+    }
+    var calDay = e.target.closest("[data-cal-day]");
+    if (calDay && ui.calSelected) {
+      rescheduleTask(ui.calSelected.id, ui.calSelected.occurrenceKey,
+        calDay.dataset.calDay);
+      return;
+    }
     var toggle = e.target.closest("[data-toggle]");
     var edit = e.target.closest("[data-edit]");
     var move = e.target.closest("[data-move]");
@@ -1137,6 +1599,63 @@
         }); return; }
     if (edit) { var t5 = find(edit.dataset.edit); if (t5) taskEditor(t5); }
   });
+
+  /* Pointer drag for calendar tasks (touch + mouse). A plain tap still
+     selects (click handler above); only movement past a threshold
+     becomes a drag, and the trailing click is suppressed exactly once.
+     No timers or listeners survive the gesture: cleanup on up/cancel. */
+  (function () {
+    var drag = null;
+    function cleanup() {
+      if (!drag) return;
+      if (drag.ghost) drag.ghost.remove();
+      $$(".cal-day.drop-target").forEach(function (el) {
+        el.classList.remove("drop-target"); });
+      drag = null;
+    }
+    $("#view").addEventListener("pointerdown", function (e) {
+      var chip = e.target.closest && e.target.closest("[data-cal-task]");
+      if (!chip || (e.button != null && e.button !== 0)) return;
+      drag = { id: chip.dataset.calTask, occ: chip.dataset.calOcc,
+        x: e.clientX, y: e.clientY, active: false, ghost: null,
+        title: chip.textContent };
+    });
+    document.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      if (!drag.active) {
+        if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 14)
+          return;
+        drag.active = true;
+        drag.ghost = document.createElement("div");
+        drag.ghost.className = "drag-ghost";
+        drag.ghost.textContent = drag.title;
+        document.body.appendChild(drag.ghost);
+      }
+      drag.ghost.style.left = (e.clientX + 12) + "px";
+      drag.ghost.style.top = (e.clientY + 12) + "px";
+      var under = document.elementFromPoint(e.clientX, e.clientY);
+      var day = under && under.closest ? under.closest("[data-cal-day]") : null;
+      $$(".cal-day.drop-target").forEach(function (el) {
+        if (el !== day) el.classList.remove("drop-target"); });
+      if (day) day.classList.add("drop-target");
+      drag.target = day ? day.dataset.calDay : null;
+    });
+    function finish(e, cancelled) {
+      if (!drag) return;
+      var wasActive = drag.active, target = drag.target,
+          id = drag.id, occ = drag.occ;
+      cleanup();
+      if (!wasActive) return;
+      suppressCalClick = true;
+      setTimeout(function () { suppressCalClick = false; }, 350);
+      if (!cancelled && target && target !== occ)
+        rescheduleTask(id, occ, target);
+      else render();
+    }
+    document.addEventListener("pointerup", function (e) { finish(e, false); });
+    document.addEventListener("pointercancel", function (e) { finish(e, true); });
+    window.addEventListener("pagehide", cleanup);
+  })();
 
   /* ---------- Drawer / nav / filters / quick add ---------- */
   function syncDrawerA11y() {
@@ -1180,10 +1699,58 @@
   $("#projectList").addEventListener("click", function (e) {
     var btn = e.target.closest("[data-project]");
     if (!btn) return;
-    ui.projectId = btn.dataset.project; ui.archive = false;
+    ui.projectId = btn.dataset.project; ui.archive = false; ui.smartId = "";
     closeDrawer(); render();
   });
   $("#addProjectBtn").addEventListener("click", function () { closeDrawer(true); projectEditor(); });
+  $("#manageLabelsBtn").addEventListener("click", function () { closeDrawer(true); labelManager(); });
+  function toggleLabel(id) {
+    var i = ui.labelIds.indexOf(id);
+    if (i >= 0) ui.labelIds.splice(i, 1); else ui.labelIds.push(id);
+    ui.smartId = ""; ui.archive = false;
+    render();
+  }
+  $("#labelList").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-label]");
+    if (btn) { toggleLabel(btn.dataset.label); closeDrawer(); }
+  });
+  $("#labelBar").addEventListener("click", function (e) {
+    if (e.target.closest("[data-clear-labels]")) {
+      ui.labelIds = []; ui.smartId = ""; render(); return;
+    }
+    var btn = e.target.closest("[data-label]");
+    if (btn) toggleLabel(btn.dataset.label);
+  });
+  $("#smartList").addEventListener("click", function (e) {
+    var del = e.target.closest("[data-del-smart]");
+    if (del) { deleteSmartFilter(del.dataset.delSmart); return; }
+    var btn = e.target.closest("[data-smart]");
+    if (!btn) return;
+    var f = BUILTIN_SMART.concat(state.savedFilters || []).filter(
+      function (x) { return x.id === btn.dataset.smart; })[0];
+    if (!f) return;
+    var prev = snapshot();
+    var prevUi = JSON.stringify({ query: ui.query, projectId: ui.projectId,
+      due: ui.due, priority: ui.priority, status: ui.status,
+      labelIds: ui.labelIds, sort: ui.sort, smartId: ui.smartId,
+      archive: ui.archive, view: ui.view });
+    applySmartFilter(f);
+    /* Persist the sort the smart list carries; on storage failure both
+       state and the filter UI roll back, never diverge. */
+    if (commit(prev, "")) { closeDrawer(); render(); }
+    else {
+      var back = JSON.parse(prevUi);
+      ui.query = back.query; ui.projectId = back.projectId; ui.due = back.due;
+      ui.priority = back.priority; ui.status = back.status;
+      ui.labelIds = back.labelIds; ui.sort = back.sort;
+      ui.smartId = back.smartId; ui.archive = back.archive; ui.view = back.view;
+      syncFilterControls(); render();
+    }
+  });
+  $("#saveFilterBtn").addEventListener("click", saveFilterSheet);
+  $("#clearFiltersBtn").addEventListener("click", function () {
+    clearAllFilters(); render(); toast("Filters cleared.");
+  });
   $("#newTaskBtn").addEventListener("click", function () { closeDrawer(true); taskEditor(null); });
   $("#archiveBtn").addEventListener("click", function () {
     ui.archive = true; closeDrawer(); render();
@@ -1207,14 +1774,14 @@
     var value = this.value;
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(function () {
-      searchTimer = null; ui.query = value; render();
+      searchTimer = null; ui.query = value; ui.smartId = ""; render();
     }, 120);
   });
-  $("#dueFilter").addEventListener("change", function () { ui.due = this.value; render(); });
-  $("#priFilter").addEventListener("change", function () { ui.priority = this.value; render(); });
+  $("#dueFilter").addEventListener("change", function () { ui.due = this.value; ui.smartId = ""; render(); });
+  $("#priFilter").addEventListener("change", function () { ui.priority = this.value; ui.smartId = ""; render(); });
   $("#sortSelect").addEventListener("change", function () {
     var prev = snapshot();
-    ui.sort = this.value; state.settings.sort = ui.sort;
+    ui.sort = this.value; ui.smartId = ""; state.settings.sort = ui.sort;
     if (commit(prev, "")) render();
   });
   function applyMotion() {
@@ -1252,14 +1819,24 @@
         state.projects.push(p); projectId = p.id;
       }
     }
+    var labelClone = JSON.parse(JSON.stringify(state.labels || []));
+    var ensured = Core.ensureLabels(labelClone, parsed.labelNames || []);
+    state.labels = labelClone;
+    var labelIdMap = Object.create(null);
+    labelClone.forEach(function (l) { labelIdMap[l.id] = true; });
     var ids = Object.create(null);
     state.projects.forEach(function (p) { ids[p.id] = true; });
     state.tasks.push(Core.sanitizeTask({ id: Core.uid("task"), title: parsed.title,
       projectId: projectId, priority: parsed.priority, due: parsed.due,
       time: parsed.time, recurrence: parsed.recurrence, interval: parsed.interval,
-      reminderMin: parsed.due && parsed.time ? 0 : -1 }, ids));
-    if (commit(prev, projectCapped
-        ? "Project limit reached; task added to Inbox." : "Task added.")) {
+      labelIds: ensured.ids,
+      reminderMin: parsed.due && parsed.time ? 0 : -1 }, ids, null, labelIdMap));
+    var addMsg = projectCapped
+      ? "Project limit reached; task added to Inbox." : "Task added.";
+    if (ensured.capped)
+      addMsg += " Label limit reached; " + ensured.capped +
+        " label(s) were not added.";
+    if (commit(prev, addMsg)) {
       input.value = "";
       render();
     }
@@ -1274,7 +1851,7 @@
   /* No unconditional boot save: stored data is only written on a real
      change, or once when seeding a fresh install (C3). Reminders are
      still re-synced from the loaded state on every launch. */
-  if (boot.fresh) save(); else syncReminders();
+  if (boot.fresh) save(); else { syncReminders(); syncWidget(); }
   render();
   if (boot.notice) toast(boot.notice);
   var bannerBtn = $("#storageBannerExport");
@@ -1294,7 +1871,9 @@
       return;
     }
     ui.projectId = "all"; ui.archive = false; ui.sort = state.settings.sort;
-    $("#sortSelect").value = ui.sort;
+    ui.query = ""; ui.due = "all"; ui.priority = "all";
+    ui.status = "all"; ui.labelIds = []; ui.smartId = "";
+    ui.calSelected = null; syncFilterControls();
     applyMotion();
     syncReminders();
     render();
@@ -1310,6 +1889,13 @@
 
   /* Notification tap navigation (H7): the native shell calls this
      with the reminder's task id, on cold start and via onNewIntent. */
+  /* Widget quick-add tap: land on the quick-add box, ready to type. */
+  window.__taskforgeQuickAdd = function () {
+    ui.view = "list"; ui.archive = false;
+    render();
+    var input = $("#quickInput");
+    if (input) { input.scrollIntoView({ block: "center" }); input.focus(); }
+  };
   window.__taskforgeOpenTask = function (id) {
     var task = state.tasks.filter(function (t) { return t.id === id; })[0];
     if (!task) { toast("That task no longer exists."); return; }
@@ -1336,8 +1922,11 @@
         else if (sheetOpen) closeSheet();
         else closeDrawer();
       },
-      nonRoot: function () { return ui.view !== "list" || ui.projectId !== "all" || ui.archive; },
-      goRoot: function () { ui.view = "list"; ui.projectId = "all"; ui.archive = false; render(); } };
+      nonRoot: function () { return ui.view !== "list" || ui.projectId !== "all" || ui.archive ||
+        ui.labelIds.length > 0 || !!ui.smartId || !!ui.query ||
+        ui.due !== "all" || ui.priority !== "all"; },
+      goRoot: function () { ui.view = "list"; ui.archive = false;
+        clearAllFilters(); render(); } };
     var initial = new WeakMap(), dirty = new Set(), dialog = null;
     function excluded(el) {
       if (!el || !el.matches || !el.matches("input,textarea,select")) return true;

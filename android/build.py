@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TaskForge Android build by A.R.J — hardened shell pipeline.
+"""TaskForge Android build © A.R.J — hardened shell pipeline.
 
 Recursive class glob + compiled-vs-dex assertion, align/sign/verify/checksum
 in-pipeline, runtime-only asset whitelist. Signs with the stable A.R.J key
@@ -15,7 +15,7 @@ JAR = NB / "toolchain/android-sdk/platforms/android-35/android.jar"
 JDK = NB / "toolchain/jdk21"
 SIGN = ROOT / "native-signing"
 EXPECTED = "9aa27638b892a5b50a9501d4039a158b54abbb75e5b633234c76dacfa7e9afdc"
-VERSION = "1.0.3"
+VERSION = "1.0.5"
 PKG = "com.arj.taskforge"
 
 def version_code(version):
@@ -136,7 +136,7 @@ def main():
     inner = {c for c in expected if "$" in c}
     assert inner and inner <= in_dex, ("dex missing inner classes", inner - in_dex)
     for top in ("MainActivity", "ReminderReceiver", "BootReceiver",
-                "MainActivity$NativeBridge"):
+                "TodayWidgetProvider", "MainActivity$NativeBridge"):
         assert f"L{PKG.replace('.', '/')}/{top};" in in_dex, top
     assert all("$$" in c for c in in_dex - expected), ("dex extra", in_dex - expected)
     expected = in_dex
@@ -178,11 +178,16 @@ def main():
     notes = out_dir / "RELEASE_NOTES.md"
     notes.write_text(
         f"# TaskForge {VERSION} for Android\n\n"
-        "A complete offline task manager by A.R.J (FORGE brand).\n\n"
+        "A complete offline task manager (FORGE brand).\n\n"
         "- Tasks with projects, priorities, due dates/times in English (en-US), "
         "recurrence, subtasks, archive, and plain-English quick add.\n"
-        "- List, Kanban board, 14-day agenda, and stats/streak views; "
-        "search, filters, and sorting.\n"
+        "- List, Kanban board, 14-day agenda, month calendar with "
+        "drag-to-reschedule, and stats/streak views; search, filters, "
+        "and sorting.\n"
+        "- Labels/tags across projects with filter chips, built-in and "
+        "saved smart lists, and a real Android home-screen widget "
+        "(today + overdue + quick add) that never shows a stale day "
+        "as today.\n"
         "- Native Android reminder notifications with in-app fallback; "
         "inexact scheduling, no exact-alarm permission.\n"
         "- Hostile-import-safe JSON backup export (Android save picker) "
@@ -199,6 +204,8 @@ def main():
         "- Back law: Back on the main screen asks Stay/Exit; unsaved edits ask "
         "Discard/Keep editing instead of being lost silently.\n"
         "- Hardening: storage-full rollback with a persistent warning, corrupt-data preservation, editor edits kept through delete/archive/duplicate, reboot-safe reminders, and build-time asset verification.\n"
+        "- Removed the standalone credit text from the app "
+        "interface; the © A.R.J line under the A.R.J link icons remains.\n"
         "- A.R.J link icons: GitHub, apps home "
         "(https://arj-apps.pages.dev), and coffee donate "
         "(https://arj-donate.pages.dev) circular icons with the updated "

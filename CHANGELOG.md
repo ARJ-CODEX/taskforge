@@ -2,6 +2,24 @@
 
 Official downloads: https://github.com/ARJ-CODEX/taskforge/releases
 
+## 1.0.5 - 2026-12-27
+
+- Labels/tags across projects with filter chips, counts, rename/delete
+  with undo, and `@label` quick-add syntax.
+- Smart lists: built-in Today / Overdue / Upcoming / No date / Urgent
+  plus saved custom filters that stay live.
+- Month calendar view with drag-to-reschedule (and tap-to-select,
+  tap-a-day), including a whole-series prompt for recurring tasks and
+  undo for every move.
+- Real Android home-screen widget with today's tasks, overdue count,
+  and quick-add; it never presents a stale day as today.
+- No Pro checkout is configured in this release, and no payment is taken in the app. To support A.R.J, use the coffee icon in the app, which opens the official donate page: https://arj-donate.pages.dev. The free version is complete.
+
+## 1.0.4 - 2026-12-27
+
+- Removed the standalone credit text from the app interface; the © A.R.J line under the A.R.J link icons remains.
+- No Pro checkout is configured in this release, and no payment is taken in the app. To support A.R.J, use the coffee icon in the app, which opens the official donate page: https://arj-donate.pages.dev. The free version is complete.
+
 ## 1.0.3 - 2026-12-26
 
 - A.R.J link icons update: the three circular icons (GitHub, apps home, and coffee donate) now use the updated padded apps-home artwork so the whole A/J mark stays inside the circle, with © A.R.J and no year.
@@ -21,7 +39,7 @@ Official downloads: https://github.com/ARJ-CODEX/taskforge/releases
 
 ## 1.0.0 — 2026-12-16
 
-- Initial TaskForge release for Android by A.R.J.
+- Initial TaskForge release for Android © A.R.J.
 - Tasks, projects, priorities, due dates/times (en-US), recurrence,
   subtasks, archive, quick-add parsing.
 - List, Kanban board, 14-day agenda, and stats/streak views.
